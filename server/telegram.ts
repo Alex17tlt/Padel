@@ -365,11 +365,14 @@ function buildMatchHighlights(
   );
   if (completed.length === 0) return 'Матчей нет.';
 
-  let biggestBlowout: { text: string; diff: number } | null = null;
-  let closestMatch: { text: string; diff: number } | null = null;
+  let biggestBlowoutText = '';
+  let biggestDiff = -1;
+  let closestMatchText = '';
+  let closestDiff = Infinity;
 
   const matchLines: string[] = [];
-  completed.forEach((m, idx) => {
+  for (let idx = 0; idx < completed.length; idx++) {
+    const m = completed[idx];
     const s1 = m.score1!;
     const s2 = m.score2!;
     const diff = Math.abs(s1 - s2);
@@ -378,17 +381,19 @@ function buildMatchHighlights(
     const summary = `Игра ${idx + 1}: ${t1} vs ${t2} — счёт ${s1}:${s2}`;
     matchLines.push(summary);
 
-    if (!biggestBlowout || diff > biggestBlowout.diff) {
-      biggestBlowout = { text: summary, diff };
+    if (diff > biggestDiff) {
+      biggestDiff = diff;
+      biggestBlowoutText = summary;
     }
-    if (!closestMatch || diff < closestMatch.diff) {
-      closestMatch = { text: summary, diff };
+    if (diff < closestDiff) {
+      closestDiff = diff;
+      closestMatchText = summary;
     }
-  });
+  }
 
   return [
-    `Самый крупный разрыв в счёте: ${biggestBlowout?.text}`,
-    `Самая упорная игра: ${closestMatch?.text}`,
+    `Самый крупный разрыв в счёте: ${biggestBlowoutText}`,
+    `Самая упорная игра: ${closestMatchText}`,
     `Все матчи по порядку:\n${matchLines.join('\n')}`,
   ].join('\n\n');
 }
