@@ -12,7 +12,6 @@ const DB_PATH = path.join(DATA_DIR, 'padel.db');
 
 export const db = new Database(DB_PATH);
 
-// Enable WAL mode for concurrency & strict foreign keys
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -41,7 +40,7 @@ db.exec(`
     player_id INTEGER REFERENCES players(id) ON DELETE SET NULL,
     display_name TEXT NOT NULL,
     is_guest INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'removed')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed', 'paused')),
     joined_round INTEGER NOT NULL DEFAULT 1,
     final_place INTEGER,
     points_awarded INTEGER,
@@ -77,26 +76,26 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS telegram_discussion_window (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    tournament_id INTEGER NOT NULL,
+    results_sent_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_tournaments_status ON tournaments(status);
   CREATE INDEX IF NOT EXISTS idx_tournaments_season ON tournaments(season);
   CREATE INDEX IF NOT EXISTS idx_participants_tournament ON tournament_participants(tournament_id);
   CREATE INDEX IF NOT EXISTS idx_matches_tournament ON matches(tournament_id);
 `);
 
-/**
- * Returns quarterly season string like "IV/2026"
- */
 export function getSeasonLabel(date: Date = new Date()): string {
-  const month = date.getMonth(); // 0..11
+  const month = date.getMonth();
   const year = date.getFullYear();
   const quarterNumerals = ['I', 'II', 'III', 'IV'];
   const q = quarterNumerals[Math.floor(month / 3)];
   return `${q}/${year}`;
 }
 
-/**
- * Creates an atomic single-file SQLite snapshot and keeps the 25 latest backups
- */
 export function createDatabaseBackup(reason: string): void {
   try {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -104,7 +103,6 @@ export function createDatabaseBackup(reason: string): void {
     const targetPath = path.join(BACKUP_DIR, `padel-${stamp}-${safeReason}.db`);
     db.prepare('VACUUM INTO ?').run(targetPath);
 
-    // Prune older backups beyond the most recent 25
     const files = fs
       .readdirSync(BACKUP_DIR)
       .filter((f) => f.endsWith('.db'))

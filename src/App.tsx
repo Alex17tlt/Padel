@@ -19,12 +19,12 @@ export const App: React.FC = () => {
 
   const [tab, setTab] = useState<TabKey>('tournament');
   const [players, setPlayers] = useState<Player[]>([]);
+  const [lastPlayerIds, setLastPlayerIds] = useState<number[]>([]);
   const [activeTournament, setActiveTournament] =
     useState<FullTournamentPayload | null>(null);
   const [syncTick, setSyncTick] = useState(0);
   const [liveConnected, setLiveConnected] = useState(false);
 
-  // 1. Capture ?invite=... magic link once & verify authorization
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlInvite = params.get('invite');
@@ -49,12 +49,15 @@ export const App: React.FC = () => {
   const refreshCoreData = useCallback(async () => {
     try {
       const [pRes, tRes] = await Promise.all([
-        apiFetch<{ players: Player[] }>('/api/players'),
+        apiFetch<{ players: Player[]; lastTournamentPlayerIds?: number[] }>(
+          '/api/players'
+        ),
         apiFetch<{ activeTournament: FullTournamentPayload | null }>(
           '/api/tournaments/active'
         ),
       ]);
       setPlayers(pRes.players);
+      setLastPlayerIds(pRes.lastTournamentPlayerIds || []);
       setActiveTournament(tRes.activeTournament);
       setSyncTick((n) => n + 1);
     } catch (err) {
@@ -62,7 +65,6 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // 2. Load data + connect Server-Sent Events for real-time multi-phone sync
   useEffect(() => {
     if (!authorized) return;
     refreshCoreData();
@@ -101,28 +103,27 @@ export const App: React.FC = () => {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-slate-400 text-sm">
+      <div className="min-h-screen flex items-center justify-center text-slate-500 text-sm">
         Загрузка...
       </div>
     );
   }
 
-  // Magic-Link Lock Screen for random bots / strangers
   if (!authorized) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-5">
-        <div className="w-full max-w-sm rounded-3xl bg-slate-900 border border-slate-800 p-6 text-center">
-          <div className="inline-flex p-3 rounded-2xl bg-emerald-500/15 text-emerald-400 mb-3">
+      <div className="min-h-screen flex items-center justify-center p-5 bg-slate-50">
+        <div className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-sm p-6 text-center">
+          <div className="inline-flex p-3 rounded-2xl bg-emerald-50 text-emerald-600 mb-3">
             <Lock className="w-7 h-7" />
           </div>
-          <h1 className="text-xl font-extrabold text-white mb-1">
+          <h1 className="text-xl font-extrabold text-slate-900 mb-1">
             Закрытый падел-клуб 🎾
           </h1>
-          <p className="text-sm text-slate-400 mb-5">
+          <p className="text-sm text-slate-500 mb-5">
             Откройте приложение по ссылке-приглашению из вашего Telegram-чата или введите секретное слово один раз:
           </p>
           {authError && (
-            <div className="mb-3 rounded-xl bg-rose-500/15 text-rose-300 text-xs py-2 px-3">
+            <div className="mb-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs py-2 px-3">
               {authError}
             </div>
           )}
@@ -132,11 +133,11 @@ export const App: React.FC = () => {
               value={codeInput}
               onChange={(e) => setCodeInput(e.target.value)}
               placeholder="Код приглашения..."
-              className="w-full rounded-2xl bg-slate-950 border border-slate-800 px-4 py-3 text-base text-center text-white focus:outline-none focus:border-emerald-500"
+              className="w-full rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-base text-center text-slate-900 focus:outline-none focus:border-emerald-500"
             />
             <button
               type="submit"
-              className="w-full py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-bold text-sm"
+              className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm"
             >
               Войти
             </button>
@@ -147,23 +148,23 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen pb-24">
-      {/* Subtle Top Status Bar */}
-      <header className="sticky top-0 z-30 backdrop-blur-md bg-slate-950/85 border-b border-slate-900">
+    <div className="min-h-screen pb-24 bg-slate-50 text-slate-900">
+      {/* Sticky Top Header */}
+      <header className="sticky top-0 z-30 backdrop-blur-md bg-white/90 border-b border-slate-200/80">
         <div className="max-w-lg mx-auto px-4 h-13 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-extrabold tracking-tight text-white">
+          <div className="flex items-center gap-2 font-extrabold tracking-tight text-slate-900">
             <span className="text-lg">🎾</span>
             <span>Padel Club</span>
             {activeTournament && (
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[11px] font-bold">
+              <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
                 Идёт игра
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-slate-400">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
             <span
               className={`w-2 h-2 rounded-full ${
-                liveConnected ? 'bg-emerald-400' : 'bg-slate-600'
+                liveConnected ? 'bg-emerald-500' : 'bg-slate-300'
               }`}
             />
             <span>{liveConnected ? 'Онлайн' : 'Офлайн'}</span>
@@ -171,12 +172,13 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content Container */}
+      {/* Main Content */}
       <main className="max-w-lg mx-auto px-4 pt-4">
         {tab === 'tournament' && (
           <TournamentView
             activeTournament={activeTournament}
             players={players}
+            lastPlayerIds={lastPlayerIds}
             onRefresh={refreshCoreData}
           />
         )}
@@ -188,7 +190,7 @@ export const App: React.FC = () => {
       </main>
 
       {/* Bottom Mobile Tab Navigation */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800/90 pb-safe">
+      <nav className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe">
         <div className="max-w-lg mx-auto grid grid-cols-4 px-2 pt-1.5">
           {[
             { key: 'tournament', label: 'Турнир', icon: Disc },
@@ -204,7 +206,9 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => setTab(item.key as TabKey)}
                 className={`flex flex-col items-center justify-center py-2 rounded-xl transition ${
-                  active ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
+                  active
+                    ? 'text-emerald-600'
+                    : 'text-slate-400 hover:text-slate-700'
                 }`}
               >
                 <Icon className="w-5 h-5 mb-0.5" />

@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db } from './db.js';
-import { MatchRow, ParticipantRow, StandingEntry } from './engine.js';
+import {
+  computeTournamentStandings,
+  MatchRow,
+  ParticipantRow,
+  StandingEntry,
+} from './engine.js';
 
 interface JokeFact {
   key: string;
@@ -11,6 +16,35 @@ interface JokeFact {
   ownerLabel: string;
   text: string;
 }
+
+interface TgUser {
+  id: number;
+  is_bot?: boolean;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+}
+
+interface TgMessage {
+  message_id: number;
+  date: number;
+  chat: { id: number };
+  message_thread_id?: number;
+  from?: TgUser;
+  text?: string;
+  caption?: string;
+}
+
+interface TgUpdate {
+  update_id: number;
+  message?: TgMessage;
+}
+
+const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
+let chatBufferTournamentId: number | null = null;
+let recentChatBuffer: Array<{ author: string; text: string }> = [];
+let lastBotReplyAtMs = 0;
+let pollingStarted = false;
 
 function escapeHtml(str: string): string {
   return str
@@ -39,10 +73,6 @@ function readConfigFile(filename: string, fallback: string): string {
   return fallback;
 }
 
-/**
- * Parses config/inside-jokes.md into individual trackable joke cards.
- * Supports "## Общая атмосфера" and "## Евгений (Женя)" player sections.
- */
 function parseInsideJokeCards(markdown: string): JokeFact[] {
   const withoutComments = markdown.replace(/<!--[\s\S]*?-->/g, '');
   const lines = withoutComments.split(/\r?\n/);
@@ -55,12 +85,8 @@ function parseInsideJokeCards(markdown: string): JokeFact[] {
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line || /^#\s+/.test(line)) continue;
 
-    // Ignore top H1 document title (# ...)
-    if (/^#\s+/.test(line)) continue;
-
-    // Section heading (## or ###)
     const headingMatch = line.match(/^#{2,3}\s+(.+)$/);
     if (headingMatch) {
       const title = headingMatch[1].replace(/:$/, '').trim();
@@ -84,7 +110,6 @@ function parseInsideJokeCards(markdown: string): JokeFact[] {
       continue;
     }
 
-    // Bullet item (- or *)
     const bulletMatch = line.match(/^[-*]\s+(.+)$/);
     if (bulletMatch) {
       const text = bulletMatch[1].trim();
@@ -109,10 +134,6 @@ function parseInsideJokeCards(markdown: string): JokeFact[] {
   return facts;
 }
 
-/**
- * Selects up to 6 least-used facts relevant to today's players,
- * excluding any facts used in the last 3 tournaments.
- */
 function selectFreshFactsForToday(participants: ParticipantRow[]): {
   offeredPromptBlock: string;
   idToFactMap: Map<string, JokeFact>;
@@ -121,16 +142,11 @@ function selectFreshFactsForToday(participants: ParticipantRow[]): {
   const rawMd = readConfigFile('inside-jokes.md', '');
   const allFacts = parseInsideJokeCards(rawMd);
 
-  // Load last 3 commentaries for both fact cooldown & phrasing anti-repetition
   const recentLogs = db
     .prepare(
-      'SELECT messages_json, used_keys_json, created_at FROM commentary_history ORDER BY id DESC LIMIT 3'
+      'SELECT messages_json, used_keys_json FROM commentary_history ORDER BY id DESC LIMIT 3'
     )
-    .all() as Array<{
-    messages_json: string;
-    used_keys_json: string;
-    created_at: string;
-  }>;
+    .all() as Array<{ messages_json: string; used_keys_json: string }>;
 
   const cooldownKeys = new Set<string>();
   const recentTextBlocks: string[] = [];
@@ -145,7 +161,7 @@ function selectFreshFactsForToday(participants: ParticipantRow[]): {
     try {
       const msgs = JSON.parse(row.messages_json) as string[];
       if (msgs.length > 0) {
-        recentTextBlocks.push(`Турнир -${idx + 1}: «${msgs.join(' // ')}»`);
+        recentTextBlocks.push(`-${idx + 1}: «${msgs.join(' // ')}»`);
       }
     } catch {
       // ignore
@@ -165,7 +181,6 @@ function selectFreshFactsForToday(participants: ParticipantRow[]): {
     };
   }
 
-  // Filter facts to general club lore + participants actually in this tournament
   const activeNames = participants
     .filter((p) => p.status !== 'removed')
     .map((p) => normalizeName(p.display_name));
@@ -175,12 +190,13 @@ function selectFreshFactsForToday(participants: ParticipantRow[]): {
     return f.ownerNames.some((owner) =>
       activeNames.some(
         (player) =>
-          player === owner || player.startsWith(owner + ' ') || owner.startsWith(player + ' ')
+          player === owner ||
+          player.startsWith(owner + ' ') ||
+          owner.startsWith(player + ' ')
       )
     );
   });
 
-  // Load historical usage counts from SQLite
   const usageRows = db
     .prepare('SELECT fact_key, times_used, last_used_at FROM joke_usage')
     .all() as Array<{ fact_key: string; times_used: number; last_used_at: string }>;
@@ -190,7 +206,6 @@ function selectFreshFactsForToday(participants: ParticipantRow[]): {
     usageMap.set(r.fact_key, { timesUsed: r.times_used, lastUsedAt: r.last_used_at });
   }
 
-  // Shuffle first so ties on times_used = 0 are broken randomly
   const shuffled = [...relevantFacts].sort(() => Math.random() - 0.5);
 
   const sortByLeastUsed = (a: JokeFact, b: JokeFact) => {
@@ -205,15 +220,13 @@ function selectFreshFactsForToday(participants: ParticipantRow[]): {
   const freshPool = shuffled.filter((f) => !cooldownKeys.has(f.key)).sort(sortByLeastUsed);
   const fallbackPool = shuffled.filter((f) => cooldownKeys.has(f.key)).sort(sortByLeastUsed);
 
-  // Pick up to 6 facts, max 2 facts per specific player so variety stays wide
   const chosen: JokeFact[] = [];
   const perOwnerCount = new Map<string, number>();
 
   for (const candidate of [...freshPool, ...fallbackPool]) {
     if (chosen.length >= 6) break;
-    const ownerCap = candidate.scope === 'general' ? 2 : 2;
     const curr = perOwnerCount.get(candidate.ownerLabel) || 0;
-    if (curr >= ownerCap) continue;
+    if (curr >= 2) continue;
     chosen.push(candidate);
     perOwnerCount.set(candidate.ownerLabel, curr + 1);
   }
@@ -269,7 +282,11 @@ function recordUsedFactsAndCommentary(
   }
 }
 
-async function sendTelegramMessage(text: string, parseMode?: 'HTML'): Promise<void> {
+async function sendTelegramMessage(
+  text: string,
+  parseMode?: 'HTML',
+  replyToMessageId?: number
+): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
   const threadId = process.env.TELEGRAM_THREAD_ID?.trim();
@@ -285,6 +302,10 @@ async function sendTelegramMessage(text: string, parseMode?: 'HTML'): Promise<vo
   };
   if (parseMode) payload.parse_mode = parseMode;
   if (threadId) payload.message_thread_id = Number(threadId);
+  if (replyToMessageId) {
+    payload.reply_to_message_id = replyToMessageId;
+    payload.allow_sending_without_reply = true;
+  }
 
   const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST',
@@ -336,12 +357,13 @@ function buildResultsHtml(
   for (const s of standings) {
     const medal =
       s.place === 1 ? '🥇 ' : s.place === 2 ? '🥈 ' : s.place === 3 ? '🥉 ' : '';
-    const diffStr = s.pointDiff > 0 ? `+${s.pointDiff}` : `${s.pointDiff}`;
     const guestTag = s.isGuest ? ' <i>(гость)</i>' : '';
     lines.push(
       `${medal}<b>${s.place}. ${escapeHtml(s.displayName)}</b>${guestTag} — <b>${s.avgPoints.toFixed(
         2
-      )}</b> ср. <i>(${s.wins}В/${s.draws}Н/${s.losses}П, разн. ${diffStr})</i>`
+      )}</b> ср. <i>(${s.wins}В/${s.draws}Н/${s.losses}П, мячи ${s.pointsFor}:${
+        s.pointsAgainst
+      })</i>`
     );
   }
 
@@ -426,9 +448,9 @@ async function generateHumorMessages(
   const standingsText = standings
     .map(
       (s) =>
-        `${s.place} место: ${s.displayName} — ср. балл ${s.avgPoints.toFixed(2)}, В/Н/П ${s.wins}/${s.draws}/${s.losses}, разница мячей ${
-          s.pointDiff >= 0 ? '+' + s.pointDiff : s.pointDiff
-        }`
+        `${s.place} место: ${s.displayName} — ср. балл ${s.avgPoints.toFixed(2)}, В/Н/П ${
+          s.wins
+        }/${s.draws}/${s.losses}, мячи ${s.pointsFor}:${s.pointsAgainst}`
     )
     .join('\n');
 
@@ -445,7 +467,7 @@ ${
   offeredPromptBlock
     ? `=== ДОСТУПНЫЕ СВЕЖИЕ ФАКТЫ НА СЕГОДНЯ (ВЫБЕРИ НЕ БОЛЕЕ 1–2!) ===
 ${offeredPromptBlock}
-Правило: выбери только 1 или максимум 2 факта из списка выше, которые лучше всего подходят к сегодняшним результатам, и органично обыграй их. Остальные факты НЕ упоминай! Обязательно перечисли коды использованных фактов (например ["F1", "F4"]) в поле "usedFactIds".`
+Правило: выбери только 1 или максимум 2 факта из списка выше, которые лучше всего подходят к сегодняшним результатам, и органично обыграй их. Остальные факты НЕ упоминай! Перечисли коды использованных фактов (например ["F1"]) в поле "usedFactIds".`
     : ''
 }
 
@@ -455,7 +477,9 @@ ${recentCommentariesBlock}
 Верни ответ СТРОГО в формате JSON без обёрток:
 {"messages": ["текст 1"${messageCount === 2 ? ', "текст 2"' : ''}], "usedFactIds": ["F1"]}`;
 
-  const userPrompt = `Только что завершился утренний турнир по паделу (режим: ${mode === 'mexicano' ? 'Mexicano' : 'Americano'}).
+  const userPrompt = `Только что завершился утренний турнир по паделу (режим: ${
+    mode === 'mexicano' ? 'Mexicano' : 'Americano'
+  }).
 
 Итоговая таблица:
 ${standingsText}
@@ -518,6 +542,7 @@ ${highlights}
 }
 
 export async function sendTournamentToTelegram(params: {
+  tournamentId: number;
   mode: 'americano' | 'mexicano';
   standings: StandingEntry[];
   participants: ParticipantRow[];
@@ -528,6 +553,19 @@ export async function sendTournamentToTelegram(params: {
   try {
     const html = buildResultsHtml(params.mode, params.standings, completedCount);
     await sendTelegramMessage(html, 'HTML');
+
+    // Open the 3-hour post-tournament live chat reply window!
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO telegram_discussion_window (id, tournament_id, results_sent_at)
+       VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         tournament_id = excluded.tournament_id,
+         results_sent_at = excluded.results_sent_at`
+    ).run(params.tournamentId, nowIso);
+
+    chatBufferTournamentId = params.tournamentId;
+    recentChatBuffer = [];
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[Telegram] Failed to send results:', msg);
@@ -558,10 +596,13 @@ export async function sendTournamentToTelegram(params: {
       }
       await sendTelegramMessage(`🎙 ${generated.messages[i]}`);
       sentMessages.push(generated.messages[i]);
+      recentChatBuffer.push({
+        author: 'Комментатор (ты)',
+        text: generated.messages[i],
+      });
       humorSent += 1;
     }
 
-    // Record joke usage & message history only after messages were actually delivered
     if (sentMessages.length > 0) {
       recordUsedFactsAndCommentary(
         sentMessages,
@@ -570,10 +611,267 @@ export async function sendTournamentToTelegram(params: {
       );
     }
   } catch (err) {
-    console.error('[Telegram/OpenRouter] Humor generation failed (results were still sent):', err);
+    console.error('[Telegram/OpenRouter] Humor generation failed:', err);
   }
 
   return { resultsSent: true, humorCount: humorSent };
+}
+
+// ============================================================================
+// LIVE CHAT LISTENER (Active ONLY for 3 hours after tournament results,
+// 25% probability roll + LLM context check before replying)
+// ============================================================================
+async function evaluateAndGenerateChatReply(
+  tournamentId: number,
+  senderName: string,
+  latestMessageText: string
+): Promise<{
+  shouldReply: boolean;
+  reply: string;
+  usedFactIds: string[];
+  idToFactMap: Map<string, JokeFact>;
+}> {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) {
+    return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap: new Map() };
+  }
+
+  const participants = db
+    .prepare('SELECT * FROM tournament_participants WHERE tournament_id = ?')
+    .all(tournamentId) as ParticipantRow[];
+
+  const matches = db
+    .prepare(
+      'SELECT * FROM matches WHERE tournament_id = ? AND completed = 1 ORDER BY round_number ASC, court_number ASC'
+    )
+    .all(tournamentId) as MatchRow[];
+
+  const standings = computeTournamentStandings(participants, matches);
+  const standingsText = standings
+    .map(
+      (s) =>
+        `${s.place} место: ${s.displayName} — ср. ${s.avgPoints.toFixed(2)} (${s.wins}В/${
+          s.draws
+        }Н/${s.losses}П, мячи ${s.pointsFor}:${s.pointsAgainst})`
+    )
+    .join('\n');
+
+  const highlights = buildMatchHighlights(participants, matches);
+  const persona = readConfigFile('commentator-persona.md', '');
+  const { offeredPromptBlock, idToFactMap } = selectFreshFactsForToday(participants);
+
+  const chatHistoryText = recentChatBuffer
+    .slice(-8)
+    .map((m) => `${m.author}: ${m.text}`)
+    .join('\n');
+
+  const model = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash';
+
+  const systemPrompt = `${persona}
+
+Ты находишься в групповом Telegram-чате коллег в течение 3 часов после завершения утреннего турнира по паделу, пока игроки обсуждают итоги.
+
+ШАГ 1 — РЕШИ, УМЕСТНО ЛИ ВСТРЯТЬ В РАЗГОВОР ("shouldReply"):
+- Верни "shouldReply": false, если сообщение чисто рабочее, бытовое, финансовое (оплата корта, чеки, созвоны, работа), односложное («ок», «спасибо», «+») или если для хорошей органичной шутки нет повода.
+- Верни "shouldReply": true ТОЛЬКО если в реплике обсуждают сегодняшнюю игру, счёт, партнёров, удары, оправдания или подкалывают друг друга — то есть есть отличный повод для остроумного комментария!
+
+ШАГ 2 — ЕСЛИ "shouldReply": true:
+- Напиши короткий, меткий ответ (1–2 предложения) в своём ироничном стиле спортивного комментатора. Помни про уважительный тон (в чате есть боссы!).
+- При желании можешь (но не обязан) использовать максимум 1 свежий факт из списка ниже, если он идеально вписывается:
+${offeredPromptBlock || '(фактов нет)'}
+
+Верни ответ СТРОГО в формате JSON без обёрток:
+{"shouldReply": true, "reply": "текст ответа", "usedFactIds": []}`;
+
+  const userPrompt = `Итоги сегодняшнего турнира:
+${standingsText}
+
+Матчи:
+${highlights}
+
+Последние сообщения в чате:
+${chatHistoryText}
+
+Новое сообщение от «${senderName}», на которое ты думаешь ответить:
+«${latestMessageText}»`;
+
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.PUBLIC_APP_URL || 'http://localhost:3000',
+      'X-Title': 'Padel Club Live Chat Bot',
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.8,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap };
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const raw = data.choices?.[0]?.message?.content?.trim() || '';
+  if (!raw) return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap };
+
+  try {
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    const parsed = JSON.parse(cleaned) as {
+      shouldReply?: unknown;
+      reply?: unknown;
+      usedFactIds?: unknown;
+    };
+    const shouldReply = parsed.shouldReply === true;
+    const reply = typeof parsed.reply === 'string' ? parsed.reply.trim() : '';
+    const usedFactIds = Array.isArray(parsed.usedFactIds)
+      ? parsed.usedFactIds.map((x) => String(x).trim())
+      : [];
+
+    return { shouldReply: shouldReply && reply.length > 0, reply, usedFactIds, idToFactMap };
+  } catch {
+    return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap };
+  }
+}
+
+async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
+  const targetChatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  const targetThreadId = process.env.TELEGRAM_THREAD_ID?.trim();
+  if (!targetChatId || !msg || !msg.from || msg.from.is_bot) return;
+
+  if (String(msg.chat.id) !== targetChatId) return;
+  if (targetThreadId && String(msg.message_thread_id || '') !== targetThreadId) return;
+
+  const text = (msg.text || msg.caption || '').trim();
+  if (text.length < 3 || text.startsWith('/')) return;
+
+  // 1. Strictly enforce the 3-hour post-tournament window
+  const windowRow = db
+    .prepare('SELECT tournament_id, results_sent_at FROM telegram_discussion_window WHERE id = 1')
+    .get() as { tournament_id: number; results_sent_at: string } | undefined;
+
+  if (!windowRow) return;
+
+  const resultsSentMs = new Date(windowRow.results_sent_at).getTime();
+  const nowMs = Date.now();
+  if (!Number.isFinite(resultsSentMs) || nowMs - resultsSentMs > THREE_HOURS_MS) {
+    return; // Past 3 hours — stay completely silent!
+  }
+  if (msg.date * 1000 < resultsSentMs - 10_000) {
+    return; // Message predates tournament finish
+  }
+
+  // 2. Buffer recent messages so the AI understands the conversation flow
+  if (chatBufferTournamentId !== windowRow.tournament_id) {
+    chatBufferTournamentId = windowRow.tournament_id;
+    recentChatBuffer = [];
+  }
+
+  const senderName =
+    [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') ||
+    msg.from.username ||
+    'Игрок';
+
+  recentChatBuffer.push({ author: senderName, text });
+  if (recentChatBuffer.length > 12) {
+    recentChatBuffer = recentChatBuffer.slice(-12);
+  }
+
+  // 3. Anti-spam cooldown (35s) + 25% probability roll
+  if (nowMs - lastBotReplyAtMs < 35_000) return;
+
+  const probability = Number(process.env.BOT_REPLY_PROBABILITY || 0.25);
+  if (Math.random() >= probability) {
+    return; // 75% of messages skipped right here
+  }
+
+  // 4. Ask LLM whether context makes sense for a joke & generate reply
+  const decision = await evaluateAndGenerateChatReply(
+    windowRow.tournament_id,
+    senderName,
+    text
+  );
+
+  if (!decision.shouldReply || !decision.reply) {
+    return;
+  }
+
+  lastBotReplyAtMs = Date.now();
+  await sendTelegramTyping();
+  await sleep(2000);
+  await sendTelegramMessage(`🎙 ${decision.reply}`, undefined, msg.message_id);
+
+  recentChatBuffer.push({ author: 'Комментатор (ты)', text: decision.reply });
+  recordUsedFactsAndCommentary(
+    [decision.reply],
+    decision.usedFactIds,
+    decision.idToFactMap
+  );
+}
+
+export function startTelegramChatListener(): void {
+  if (pollingStarted) return;
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) return;
+
+  pollingStarted = true;
+
+  (async () => {
+    let offset = 0;
+
+    // Skip old backlog messages on server boot
+    try {
+      const initRes = await fetch(
+        `https://api.telegram.org/bot${token}/getUpdates?offset=-1&timeout=0`,
+        { signal: AbortSignal.timeout(10_000) }
+      );
+      if (initRes.ok) {
+        const initData = (await initRes.json()) as { result?: TgUpdate[] };
+        if (initData.result && initData.result.length > 0) {
+          offset = initData.result[initData.result.length - 1].update_id + 1;
+        }
+      }
+    } catch (err) {
+      console.warn('[Telegram Poll] Initial offset check failed:', err);
+    }
+
+    console.log('🎙 Telegram post-tournament chat listener active (3h window, 25% chance)');
+
+    while (true) {
+      try {
+        const url = `https://api.telegram.org/bot${token}/getUpdates?offset=${offset}&timeout=25&allowed_updates=${encodeURIComponent(
+          '["message"]'
+        )}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(35_000) });
+        if (!res.ok) {
+          await sleep(5000);
+          continue;
+        }
+        const data = (await res.json()) as { ok?: boolean; result?: TgUpdate[] };
+        if (data.ok && Array.isArray(data.result)) {
+          for (const upd of data.result) {
+            offset = upd.update_id + 1;
+            try {
+              await handleIncomingChatMessage(upd.message);
+            } catch (msgErr) {
+              console.error('[Telegram Poll] Message handler error:', msgErr);
+            }
+          }
+        }
+      } catch {
+        await sleep(4000);
+      }
+    }
+  })();
 }
 
 export async function sendTestIntegrationPing(): Promise<{

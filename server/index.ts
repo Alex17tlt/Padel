@@ -12,7 +12,11 @@ import {
   getChampionshipPoints,
   computePairAnalytics,
 } from './engine.js';
-import { sendTournamentToTelegram, sendTestIntegrationPing } from './telegram.js';
+import {
+  sendTournamentToTelegram,
+  sendTestIntegrationPing,
+  startTelegramChatListener,
+} from './telegram.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -134,7 +138,23 @@ app.get('/api/players', (_req, res) => {
   const players = db
     .prepare('SELECT id, name, created_at FROM players ORDER BY name COLLATE NOCASE ASC')
     .all();
-  res.json({ players });
+
+  const lastFinished = db
+    .prepare("SELECT id FROM tournaments WHERE status = 'finished' ORDER BY id DESC LIMIT 1")
+    .get() as { id: number } | undefined;
+
+  let lastTournamentPlayerIds: number[] = [];
+  if (lastFinished) {
+    const rows = db
+      .prepare(
+        `SELECT player_id FROM tournament_participants
+         WHERE tournament_id = ? AND player_id IS NOT NULL AND status != 'removed'`
+      )
+      .all(lastFinished.id) as Array<{ player_id: number }>;
+    lastTournamentPlayerIds = rows.map((r) => r.player_id);
+  }
+
+  res.json({ players, lastTournamentPlayerIds });
 });
 
 app.post('/api/players', (req, res) => {
@@ -613,6 +633,7 @@ app.post('/api/tournaments/:id/finish', (req, res) => {
 
   // Send Telegram report + OpenRouter sarcastic commentary in background
   sendTournamentToTelegram({
+    tournamentId,
     mode: tournament.mode,
     standings,
     participants,
@@ -932,6 +953,7 @@ app.post('/api/tournaments/:id/resend-telegram', async (req, res) => {
   }
   const t = payload.tournament as { mode: 'americano' | 'mexicano' };
   const result = await sendTournamentToTelegram({
+    tournamentId,
     mode: t.mode,
     standings: payload.standings,
     participants: payload.participants,
@@ -979,4 +1001,5 @@ if (fs.existsSync(clientDist)) {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`🎾 Padel Club server running on http://0.0.0.0:${PORT}`);
+  startTelegramChatListener();
 });

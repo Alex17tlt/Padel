@@ -20,9 +20,6 @@ import {
   Player,
 } from '../types';
 
-// ============================================================================
-// 1. TRANSPARENT SEASONAL LEADERBOARD (Mild Positive Points, Zero Red Ink)
-// ============================================================================
 export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) => {
   const [season, setSeason] = useState<string>('');
   const [currentSeason, setCurrentSeason] = useState<string>('');
@@ -68,13 +65,13 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
 
   return (
     <div className="space-y-4">
-      <div className="rounded-3xl bg-slate-900 border border-slate-800 p-5">
+      <div className="rounded-3xl bg-white border border-slate-200 shadow-sm p-5">
         <div className="flex items-center justify-between gap-2 mb-3">
-          <h1 className="text-xl font-extrabold text-white">Рейтинг клуба</h1>
+          <h1 className="text-xl font-extrabold text-slate-900">Рейтинг клуба</h1>
           <button
             type="button"
             onClick={() => setShowFormula((v) => !v)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800 text-xs font-medium text-emerald-400"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-700"
           >
             <HelpCircle className="w-3.5 h-3.5" />
             Как считается?
@@ -82,28 +79,27 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
         </div>
 
         {showFormula && (
-          <div className="mb-4 rounded-2xl bg-slate-950 border border-emerald-500/30 p-3.5 text-xs text-slate-300 space-y-1.5">
-            <div className="font-bold text-emerald-400">
+          <div className="mb-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 p-3.5 text-xs text-slate-700 space-y-1.5">
+            <div className="font-bold text-emerald-800">
               Прозрачная чемпионская система (никаких минусов!):
             </div>
             <p>
               Все начинают сезон с <b>0 очков</b>. За каждый сыгранный турнир начисляются только плюсовые очки строго за занятое место:
             </p>
-            <p className="font-mono text-emerald-300 bg-slate-900 px-2.5 py-1.5 rounded-lg">
+            <p className="font-mono text-emerald-800 bg-white border border-emerald-200 px-2.5 py-1.5 rounded-lg">
               1м: +10 · 2м: +8 · 3м: +7 · 4м: +6 · 5м: +5 · 6м: +4 · 7м: +3 · 8м: +2 · 9м: +1
             </p>
-            <p className="text-slate-400">
+            <p className="text-slate-500">
               Нажмите на любого игрока в таблице ниже, чтобы увидеть полную расшифровку его очков по каждому турниру.
             </p>
           </div>
         )}
 
-        {/* Season Selector */}
         <div className="flex items-center gap-2 mb-3">
           <select
             value={season || currentSeason}
             onChange={(e) => setSeason(e.target.value)}
-            className="flex-1 rounded-2xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
+            className="flex-1 rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-900 focus:outline-none focus:border-emerald-500"
           >
             {availableSeasons.map((s) => (
               <option key={s} value={s}>
@@ -114,14 +110,14 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
           </select>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-400 mb-3">
+        <div className="flex items-center justify-between text-xs text-slate-500 mb-3">
           <span>Завершённых турниров: {tournamentCount}</span>
-          <div className="flex gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
             <button
               type="button"
               onClick={() => setSortBy('points')}
               className={`px-2.5 py-1 rounded-lg font-semibold ${
-                sortBy === 'points' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                sortBy === 'points' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'
               }`}
             >
               По сумме
@@ -130,7 +126,7 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
               type="button"
               onClick={() => setSortBy('avg')}
               className={`px-2.5 py-1 rounded-lg font-semibold ${
-                sortBy === 'avg' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                sortBy === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'
               }`}
             >
               Ср./турнир
@@ -139,7 +135,7 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
         </div>
 
         {sorted.length === 0 ? (
-          <div className="rounded-2xl bg-slate-950 border border-slate-800 p-6 text-center text-sm text-slate-400">
+          <div className="rounded-2xl bg-slate-50 border border-slate-200 p-6 text-center text-sm text-slate-500">
             В этом периоде ещё нет завершённых турниров.
           </div>
         ) : (
@@ -151,22 +147,22 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
               return (
                 <div
                   key={item.playerId}
-                  className="rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden"
+                  className="rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden"
                 >
                   <button
                     type="button"
                     onClick={() =>
                       setExpandedPlayerId(expanded ? null : item.playerId)
                     }
-                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-900/50 transition"
+                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-100/70 transition"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-6 text-center font-bold text-sm text-slate-400">
+                      <span className="w-6 text-center font-bold text-sm text-slate-500">
                         {medal}
                       </span>
                       <div className="truncate">
-                        <div className="font-bold text-white truncate">{item.name}</div>
-                        <div className="text-xs text-slate-400">
+                        <div className="font-bold text-slate-900 truncate">{item.name}</div>
+                        <div className="text-xs text-slate-500">
                           Турниров: {item.tournamentsPlayed} · Игр: {item.gamesPlayed} · Побед:{' '}
                           {item.winRate}%
                         </div>
@@ -175,7 +171,7 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
 
                     <div className="flex items-center gap-3 shrink-0">
                       <div className="text-right">
-                        <div className="text-base font-extrabold text-emerald-400 tabular-nums">
+                        <div className="text-base font-extrabold text-emerald-600 tabular-nums">
                           +{item.points} очк.
                         </div>
                         <div className="text-[11px] text-slate-400 tabular-nums">
@@ -183,22 +179,22 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
                         </div>
                       </div>
                       {expanded ? (
-                        <ChevronUp className="w-4 h-4 text-slate-500" />
+                        <ChevronUp className="w-4 h-4 text-slate-400" />
                       ) : (
-                        <ChevronDown className="w-4 h-4 text-slate-500" />
+                        <ChevronDown className="w-4 h-4 text-slate-400" />
                       )}
                     </div>
                   </button>
 
                   {expanded && (
-                    <div className="px-4 pb-3 pt-1 border-t border-slate-800/80 bg-slate-900/40 space-y-1.5">
-                      <div className="text-[11px] font-semibold uppercase text-slate-500 mb-1">
+                    <div className="px-4 pb-3 pt-2 border-t border-slate-200 bg-white space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase text-slate-400 mb-1">
                         История начислений игрока:
                       </div>
                       {item.breakdown.map((b) => (
                         <div
                           key={b.tournamentId}
-                          className="flex items-center justify-between text-xs text-slate-300"
+                          className="flex items-center justify-between text-xs text-slate-700"
                         >
                           <span>
                             {new Date(b.finishedAt).toLocaleDateString('ru-RU', {
@@ -208,7 +204,7 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
                             · {b.mode === 'mexicano' ? 'Mexicano' : 'Americano'} ·{' '}
                             <b>{b.place} место</b>
                           </span>
-                          <span className="font-bold text-emerald-400">
+                          <span className="font-bold text-emerald-600">
                             +{b.pointsAwarded}
                           </span>
                         </div>
@@ -226,7 +222,7 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
             <button
               type="button"
               onClick={() => setShowInactive((v) => !v)}
-              className="w-full py-2.5 px-4 rounded-2xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-400 flex items-center justify-between"
+              className="w-full py-2.5 px-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-500 flex items-center justify-between"
             >
               <span>Без игр в этом сезоне ({inactivePlayers.length})</span>
               {showInactive ? (
@@ -236,9 +232,12 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
               )}
             </button>
             {showInactive && (
-              <div className="mt-2 px-4 py-3 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-400 flex flex-wrap gap-2">
+              <div className="mt-2 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex flex-wrap gap-2">
                 {inactivePlayers.map((p) => (
-                  <span key={p.playerId} className="px-2.5 py-1 rounded-lg bg-slate-900">
+                  <span
+                    key={p.playerId}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200"
+                  >
                     {p.name}
                   </span>
                 ))}
@@ -251,9 +250,6 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
   );
 };
 
-// ============================================================================
-// 2. PAIR CHEMISTRY (Strongest / Weakest Pair) & ALL-TIME TOURNAMENT ARCHIVE
-// ============================================================================
 export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }) => {
   const [subTab, setSubTab] = useState<'pairs' | 'history'>('pairs');
   const [strongest, setStrongest] = useState<PairStat | null>(null);
@@ -321,14 +317,14 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
+      <div className="grid grid-cols-2 gap-1.5 bg-slate-200/70 p-1 rounded-2xl">
         <button
           type="button"
           onClick={() => setSubTab('pairs')}
           className={`py-2.5 rounded-xl text-sm font-bold transition ${
             subTab === 'pairs'
-              ? 'bg-emerald-500 text-slate-950'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           Сильные / слабые пары
@@ -338,8 +334,8 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
           onClick={() => setSubTab('history')}
           className={`py-2.5 rounded-xl text-sm font-bold transition ${
             subTab === 'history'
-              ? 'bg-emerald-500 text-slate-950'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           История ({history.length})
@@ -349,64 +345,61 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
       {subTab === 'pairs' ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3">
-            {/* Strongest Pair Card */}
-            <div className="rounded-3xl bg-gradient-to-br from-emerald-500/20 via-slate-900 to-slate-900 border border-emerald-500/30 p-5">
-              <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold uppercase tracking-wider mb-2">
+            <div className="rounded-3xl bg-gradient-to-br from-emerald-50 via-white to-white border border-emerald-200 shadow-sm p-5">
+              <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold uppercase tracking-wider mb-2">
                 <Flame className="w-4 h-4" />
                 Сильнейшая связка (от {minGames} игр вместе)
               </div>
               {strongest ? (
                 <div>
-                  <div className="text-xl font-extrabold text-white mb-1">
+                  <div className="text-xl font-extrabold text-slate-900 mb-1">
                     {strongest.player1Name} & {strongest.player2Name}
                   </div>
-                  <div className="text-sm text-slate-300">
-                    Побед: <b className="text-emerald-400">{strongest.winRate}%</b> (
+                  <div className="text-sm text-slate-600">
+                    Побед: <b className="text-emerald-700">{strongest.winRate}%</b> (
                     {strongest.wins}В / {strongest.draws}Н / {strongest.losses}П из{' '}
                     {strongest.games} игр) · Ср. счёт:{' '}
                     <b>{strongest.avgPoints.toFixed(1)}</b>
                   </div>
                 </div>
               ) : (
-                <div className="text-sm text-slate-400">
+                <div className="text-sm text-slate-500">
                   Нужно минимум {minGames} совместных игр у одной пары для расчёта.
                 </div>
               )}
             </div>
 
-            {/* Weakest Pair Card */}
-            <div className="rounded-3xl bg-gradient-to-br from-amber-500/15 via-slate-900 to-slate-900 border border-amber-500/30 p-5">
-              <div className="flex items-center gap-2 text-amber-400 text-xs font-bold uppercase tracking-wider mb-2">
+            <div className="rounded-3xl bg-gradient-to-br from-amber-50 via-white to-white border border-amber-200 shadow-sm p-5">
+              <div className="flex items-center gap-2 text-amber-700 text-xs font-bold uppercase tracking-wider mb-2">
                 <HeartCrack className="w-4 h-4" />
                 Самая драматичная пара (от {minGames} игр)
               </div>
               {weakest ? (
                 <div>
-                  <div className="text-xl font-extrabold text-white mb-1">
+                  <div className="text-xl font-extrabold text-slate-900 mb-1">
                     {weakest.player1Name} & {weakest.player2Name}
                   </div>
-                  <div className="text-sm text-slate-300">
-                    Побед: <b className="text-amber-300">{weakest.winRate}%</b> (
+                  <div className="text-sm text-slate-600">
+                    Побед: <b className="text-amber-700">{weakest.winRate}%</b> (
                     {weakest.wins}В / {weakest.draws}Н / {weakest.losses}П из{' '}
                     {weakest.games} игр) · Ср. счёт:{' '}
                     <b>{weakest.avgPoints.toFixed(1)}</b>
                   </div>
                 </div>
               ) : (
-                <div className="text-sm text-slate-400">
+                <div className="text-sm text-slate-500">
                   Появится, когда хотя бы 2 разные пары наиграют по {minGames}+ матчей.
                 </div>
               )}
             </div>
           </div>
 
-          {/* All Pairs Table */}
-          <div className="rounded-3xl bg-slate-900 border border-slate-800 p-4">
-            <h3 className="text-sm font-bold text-slate-300 mb-3">
+          <div className="rounded-3xl bg-white border border-slate-200 shadow-sm p-4">
+            <h3 className="text-sm font-bold text-slate-700 mb-3">
               Все сыгранные сочетания за всё время
             </h3>
             {allPairs.length === 0 ? (
-              <div className="text-sm text-slate-400 text-center py-4">
+              <div className="text-sm text-slate-500 text-center py-4">
                 Пока нет завершённых матчей.
               </div>
             ) : (
@@ -414,21 +407,21 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
                 {allPairs.map((p) => (
                   <div
                     key={p.pairKey}
-                    className="flex items-center justify-between rounded-2xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm"
+                    className="flex items-center justify-between rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm"
                   >
                     <div>
-                      <div className="font-semibold text-white">
+                      <div className="font-semibold text-slate-900">
                         {p.player1Name} + {p.player2Name}
                       </div>
-                      <div className="text-xs text-slate-400">
+                      <div className="text-xs text-slate-500">
                         Игр: {p.games} ({p.wins}В/{p.draws}Н/{p.losses}П)
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="font-bold text-emerald-400 tabular-nums">
+                      <div className="font-bold text-emerald-600 tabular-nums">
                         {p.winRate}% побед
                       </div>
-                      <div className="text-xs text-slate-500 tabular-nums">
+                      <div className="text-xs text-slate-400 tabular-nums">
                         ср. {p.avgPoints.toFixed(1)} очк.
                       </div>
                     </div>
@@ -439,10 +432,9 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
           </div>
         </div>
       ) : (
-        /* Tournament Archive List */
         <div className="space-y-3">
           {history.length === 0 ? (
-            <div className="rounded-3xl bg-slate-900 border border-slate-800 p-6 text-center text-sm text-slate-400">
+            <div className="rounded-3xl bg-white border border-slate-200 shadow-sm p-6 text-center text-sm text-slate-500">
               Архив турниров пока пуст.
             </div>
           ) : (
@@ -451,7 +443,7 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
               return (
                 <div
                   key={h.id}
-                  className="rounded-3xl bg-slate-900 border border-slate-800 overflow-hidden"
+                  className="rounded-3xl bg-white border border-slate-200 shadow-sm overflow-hidden"
                 >
                   <button
                     type="button"
@@ -459,7 +451,7 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
                     className="w-full p-4 text-left flex items-center justify-between"
                   >
                     <div>
-                      <div className="text-xs text-slate-400 mb-1">
+                      <div className="text-xs text-slate-500 mb-1">
                         {new Date(h.finished_at).toLocaleDateString('ru-RU', {
                           day: 'numeric',
                           month: 'long',
@@ -468,7 +460,7 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
                         · {h.mode === 'mexicano' ? 'Mexicano' : 'Americano'} ·{' '}
                         {h.games_count} игр
                       </div>
-                      <div className="flex flex-wrap gap-2 text-sm font-semibold text-white">
+                      <div className="flex flex-wrap gap-2 text-sm font-semibold text-slate-900">
                         {h.podium.map((p, idx) => (
                           <span key={idx}>
                             {p.final_place === 1
@@ -489,20 +481,21 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
                   </button>
 
                   {isOpen && selectedDetail && (
-                    <div className="px-4 pb-4 pt-2 border-t border-slate-800 bg-slate-950/60 space-y-3">
+                    <div className="px-4 pb-4 pt-2 border-t border-slate-200 bg-slate-50 space-y-3">
                       <div className="space-y-1.5">
                         {selectedDetail.standings.map((s) => (
                           <div
                             key={s.participantId}
-                            className="flex items-center justify-between text-xs py-1 border-b border-slate-800/60"
+                            className="flex items-center justify-between text-xs py-1 border-b border-slate-200/70"
                           >
-                            <span className="font-semibold text-white">
+                            <span className="font-semibold text-slate-900">
                               {s.place}. {s.displayName}{' '}
-                              <span className="text-slate-400 font-normal">
-                                ({s.wins}В/{s.draws}Н/{s.losses}П)
+                              <span className="text-slate-500 font-normal">
+                                ({s.wins}В/{s.draws}Н/{s.losses}П, мячи {s.pointsFor}:
+                                {s.pointsAgainst})
                               </span>
                             </span>
-                            <span className="font-bold text-emerald-400">
+                            <span className="font-bold text-emerald-600">
                               {s.avgPoints.toFixed(2)} ср.
                             </span>
                           </div>
@@ -514,7 +507,7 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
                           type="button"
                           disabled={sendingTgId === h.id}
                           onClick={() => resendTelegram(h.id)}
-                          className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-sky-300 flex items-center gap-1.5"
+                          className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-sky-700 flex items-center gap-1.5"
                         >
                           <Send className="w-3.5 h-3.5" />
                           {sendingTgId === h.id
@@ -524,7 +517,7 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
                         <button
                           type="button"
                           onClick={() => deleteTournament(h.id)}
-                          className="p-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-rose-400"
+                          className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 text-rose-600"
                           title="Удалить турнир"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -542,9 +535,6 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
   );
 };
 
-// ============================================================================
-// 3. CLUB PLAYERS, INVITE LINK SHARE & TELEGRAM BOT TEST
-// ============================================================================
 export const PlayersView: React.FC<{
   players: Player[];
   onRefresh: () => Promise<void>;
@@ -587,9 +577,13 @@ export const PlayersView: React.FC<{
 
   const copyInvite = async () => {
     if (!inviteUrl) return;
-    await navigator.clipboard.writeText(inviteUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt('Скопируйте ссылку:', inviteUrl);
+    }
   };
 
   const testTelegram = async () => {
@@ -607,15 +601,14 @@ export const PlayersView: React.FC<{
 
   return (
     <div className="space-y-4">
-      {/* Quick Passwordless Profile Creation */}
-      <div className="rounded-3xl bg-slate-900 border border-slate-800 p-5">
-        <h1 className="text-xl font-extrabold text-white mb-1">Игроки клуба</h1>
-        <p className="text-sm text-slate-400 mb-4">
+      <div className="rounded-3xl bg-white border border-slate-200 shadow-sm p-5">
+        <h1 className="text-xl font-extrabold text-slate-900 mb-1">Игроки клуба</h1>
+        <p className="text-sm text-slate-500 mb-4">
           Быстрая регистрация без пароля — просто добавьте своё имя
         </p>
 
         {error && (
-          <div className="mb-3 rounded-xl bg-rose-500/15 border border-rose-500/30 px-3.5 py-2 text-xs text-rose-300">
+          <div className="mb-3 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-700">
             {error}
           </div>
         )}
@@ -626,11 +619,11 @@ export const PlayersView: React.FC<{
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Ваше имя (например, Александр)"
-            className="flex-1 rounded-2xl bg-slate-950 border border-slate-800 px-4 py-3 text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            className="flex-1 rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
           />
           <button
             type="submit"
-            className="px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center gap-1.5 shrink-0"
+            className="px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-1.5 shrink-0 shadow-xs"
           >
             <UserPlus className="w-4 h-4" />
             Добавить
@@ -641,7 +634,7 @@ export const PlayersView: React.FC<{
           {players.map((p) => (
             <div
               key={p.id}
-              className="rounded-2xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm font-semibold text-slate-200 truncate"
+              className="rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm font-semibold text-slate-800 truncate"
             >
               {p.name}
             </div>
@@ -649,9 +642,8 @@ export const PlayersView: React.FC<{
         </div>
       </div>
 
-      {/* Magic Invite Link & Telegram Check */}
-      <div className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
-        <h2 className="text-sm font-bold text-slate-300">
+      <div className="rounded-3xl bg-white border border-slate-200 shadow-sm p-5 space-y-3">
+        <h2 className="text-sm font-bold text-slate-700">
           Ссылка для коллег и проверка бота
         </h2>
 
@@ -659,7 +651,7 @@ export const PlayersView: React.FC<{
           <button
             type="button"
             onClick={copyInvite}
-            className="w-full py-3 px-4 rounded-2xl bg-slate-950 border border-slate-800 text-sm font-semibold text-emerald-400 flex items-center justify-between"
+            className="w-full py-3 px-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-800 flex items-center justify-between"
           >
             <span className="truncate mr-2">
               {copied ? 'Ссылка скопирована!' : 'Скопировать ссылку-приглашение в чат'}
@@ -676,14 +668,14 @@ export const PlayersView: React.FC<{
           type="button"
           disabled={testingTg}
           onClick={testTelegram}
-          className="w-full py-3 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-sky-300 flex items-center justify-center gap-2"
+          className="w-full py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-sm font-semibold text-sky-700 flex items-center justify-center gap-2"
         >
           <Send className="w-4 h-4" />
           {testingTg ? 'Проверяем Telegram + ИИ...' : 'Отправить тест в Telegram-чат'}
         </button>
 
         {tgResult && (
-          <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-3">
+          <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3">
             {tgResult}
           </div>
         )}
