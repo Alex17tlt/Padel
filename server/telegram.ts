@@ -1,6 +1,16 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { db } from './db.js';
 import { MatchRow, ParticipantRow, StandingEntry } from './engine.js';
+
+interface JokeFact {
+  key: string;
+  scope: 'general' | 'player';
+  ownerNames: string[];
+  ownerLabel: string;
+  text: string;
+}
 
 function escapeHtml(str: string): string {
   return str
@@ -13,6 +23,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function normalizeName(s: string): string {
+  return s.toLowerCase().replace(/ё/g, 'е').trim();
+}
+
 function readConfigFile(filename: string, fallback: string): string {
   try {
     const filePath = path.resolve(process.cwd(), 'config', filename);
@@ -23,6 +37,236 @@ function readConfigFile(filename: string, fallback: string): string {
     console.warn(`[Config] Could not read ${filename}:`, err);
   }
   return fallback;
+}
+
+/**
+ * Parses config/inside-jokes.md into individual trackable joke cards.
+ * Supports "## Общая атмосфера" and "## Евгений (Женя)" player sections.
+ */
+function parseInsideJokeCards(markdown: string): JokeFact[] {
+  const withoutComments = markdown.replace(/<!--[\s\S]*?-->/g, '');
+  const lines = withoutComments.split(/\r?\n/);
+
+  let currentScope: 'general' | 'player' = 'general';
+  let currentOwners: string[] = [];
+  let currentLabel = 'Общее про клуб';
+
+  const facts: JokeFact[] = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Ignore top H1 document title (# ...)
+    if (/^#\s+/.test(line)) continue;
+
+    // Section heading (## or ###)
+    const headingMatch = line.match(/^#{2,3}\s+(.+)$/);
+    if (headingMatch) {
+      const title = headingMatch[1].replace(/:$/, '').trim();
+      const normTitle = normalizeName(title);
+      if (
+        normTitle.includes('общ') ||
+        normTitle.includes('атмосфер') ||
+        normTitle.includes('клуб')
+      ) {
+        currentScope = 'general';
+        currentOwners = [];
+        currentLabel = 'Общее про клуб';
+      } else {
+        currentScope = 'player';
+        currentLabel = title;
+        currentOwners = title
+          .split(/[(),/]+/)
+          .map((part) => normalizeName(part))
+          .filter((part) => part.length >= 2);
+      }
+      continue;
+    }
+
+    // Bullet item (- or *)
+    const bulletMatch = line.match(/^[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      const text = bulletMatch[1].trim();
+      if (text.length < 4) continue;
+
+      const hash = crypto
+        .createHash('sha1')
+        .update(normalizeName(text))
+        .digest('hex')
+        .slice(0, 12);
+
+      facts.push({
+        key: hash,
+        scope: currentScope,
+        ownerNames: [...currentOwners],
+        ownerLabel: currentLabel,
+        text,
+      });
+    }
+  }
+
+  return facts;
+}
+
+/**
+ * Selects up to 6 least-used facts relevant to today's players,
+ * excluding any facts used in the last 3 tournaments.
+ */
+function selectFreshFactsForToday(participants: ParticipantRow[]): {
+  offeredPromptBlock: string;
+  idToFactMap: Map<string, JokeFact>;
+  recentCommentariesBlock: string;
+} {
+  const rawMd = readConfigFile('inside-jokes.md', '');
+  const allFacts = parseInsideJokeCards(rawMd);
+
+  // Load last 3 commentaries for both fact cooldown & phrasing anti-repetition
+  const recentLogs = db
+    .prepare(
+      'SELECT messages_json, used_keys_json, created_at FROM commentary_history ORDER BY id DESC LIMIT 3'
+    )
+    .all() as Array<{
+    messages_json: string;
+    used_keys_json: string;
+    created_at: string;
+  }>;
+
+  const cooldownKeys = new Set<string>();
+  const recentTextBlocks: string[] = [];
+
+  recentLogs.forEach((row, idx) => {
+    try {
+      const keys = JSON.parse(row.used_keys_json) as string[];
+      keys.forEach((k) => cooldownKeys.add(k));
+    } catch {
+      // ignore
+    }
+    try {
+      const msgs = JSON.parse(row.messages_json) as string[];
+      if (msgs.length > 0) {
+        recentTextBlocks.push(`Турнир -${idx + 1}: «${msgs.join(' // ')}»`);
+      }
+    } catch {
+      // ignore
+    }
+  });
+
+  const recentCommentariesBlock =
+    recentTextBlocks.length > 0
+      ? recentTextBlocks.join('\n')
+      : 'Прошлых комментариев пока нет.';
+
+  if (allFacts.length === 0) {
+    return {
+      offeredPromptBlock: '',
+      idToFactMap: new Map(),
+      recentCommentariesBlock,
+    };
+  }
+
+  // Filter facts to general club lore + participants actually in this tournament
+  const activeNames = participants
+    .filter((p) => p.status !== 'removed')
+    .map((p) => normalizeName(p.display_name));
+
+  const relevantFacts = allFacts.filter((f) => {
+    if (f.scope === 'general') return true;
+    return f.ownerNames.some((owner) =>
+      activeNames.some(
+        (player) =>
+          player === owner || player.startsWith(owner + ' ') || owner.startsWith(player + ' ')
+      )
+    );
+  });
+
+  // Load historical usage counts from SQLite
+  const usageRows = db
+    .prepare('SELECT fact_key, times_used, last_used_at FROM joke_usage')
+    .all() as Array<{ fact_key: string; times_used: number; last_used_at: string }>;
+
+  const usageMap = new Map<string, { timesUsed: number; lastUsedAt: string }>();
+  for (const r of usageRows) {
+    usageMap.set(r.fact_key, { timesUsed: r.times_used, lastUsedAt: r.last_used_at });
+  }
+
+  // Shuffle first so ties on times_used = 0 are broken randomly
+  const shuffled = [...relevantFacts].sort(() => Math.random() - 0.5);
+
+  const sortByLeastUsed = (a: JokeFact, b: JokeFact) => {
+    const ua = usageMap.get(a.key)?.timesUsed ?? 0;
+    const ub = usageMap.get(b.key)?.timesUsed ?? 0;
+    if (ua !== ub) return ua - ub;
+    const la = usageMap.get(a.key)?.lastUsedAt ?? '';
+    const lb = usageMap.get(b.key)?.lastUsedAt ?? '';
+    return la.localeCompare(lb);
+  };
+
+  const freshPool = shuffled.filter((f) => !cooldownKeys.has(f.key)).sort(sortByLeastUsed);
+  const fallbackPool = shuffled.filter((f) => cooldownKeys.has(f.key)).sort(sortByLeastUsed);
+
+  // Pick up to 6 facts, max 2 facts per specific player so variety stays wide
+  const chosen: JokeFact[] = [];
+  const perOwnerCount = new Map<string, number>();
+
+  for (const candidate of [...freshPool, ...fallbackPool]) {
+    if (chosen.length >= 6) break;
+    const ownerCap = candidate.scope === 'general' ? 2 : 2;
+    const curr = perOwnerCount.get(candidate.ownerLabel) || 0;
+    if (curr >= ownerCap) continue;
+    chosen.push(candidate);
+    perOwnerCount.set(candidate.ownerLabel, curr + 1);
+  }
+
+  const idToFactMap = new Map<string, JokeFact>();
+  const lines = chosen.map((fact, idx) => {
+    const code = `F${idx + 1}`;
+    idToFactMap.set(code, fact);
+    const usedCount = usageMap.get(fact.key)?.timesUsed ?? 0;
+    return `[${code}] (${fact.ownerLabel}, исп. ${usedCount} раз): ${fact.text}`;
+  });
+
+  return {
+    offeredPromptBlock: lines.join('\n'),
+    idToFactMap,
+    recentCommentariesBlock,
+  };
+}
+
+function recordUsedFactsAndCommentary(
+  messages: string[],
+  usedFactCodes: string[],
+  idToFactMap: Map<string, JokeFact>
+): void {
+  try {
+    const usedKeys: string[] = [];
+    const upsertFact = db.prepare(`
+      INSERT INTO joke_usage (fact_key, fact_text, times_used, last_used_at)
+      VALUES (?, ?, 1, datetime('now'))
+      ON CONFLICT(fact_key) DO UPDATE SET
+        times_used = times_used + 1,
+        last_used_at = datetime('now'),
+        fact_text = excluded.fact_text
+    `);
+
+    const saveTx = db.transaction(() => {
+      for (const code of usedFactCodes) {
+        const fact = idToFactMap.get(code.toUpperCase().trim());
+        if (fact && !usedKeys.includes(fact.key)) {
+          usedKeys.push(fact.key);
+          upsertFact.run(fact.key, fact.text);
+        }
+      }
+
+      db.prepare(
+        'INSERT INTO commentary_history (messages_json, used_keys_json) VALUES (?, ?)'
+      ).run(JSON.stringify(messages), JSON.stringify(usedKeys));
+    });
+
+    saveTx();
+  } catch (err) {
+    console.error('[JokeTracker] Failed to save joke usage:', err);
+  }
 }
 
 async function sendTelegramMessage(text: string, parseMode?: 'HTML'): Promise<void> {
@@ -155,17 +399,24 @@ async function generateHumorMessages(
   participants: ParticipantRow[],
   matches: MatchRow[],
   messageCount: 1 | 2
-): Promise<string[]> {
+): Promise<{
+  messages: string[];
+  usedFactIds: string[];
+  idToFactMap: Map<string, JokeFact>;
+}> {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) return [];
+  if (!apiKey) {
+    return { messages: [], usedFactIds: [], idToFactMap: new Map() };
+  }
 
   const model = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash';
-
   const persona = readConfigFile(
     'commentator-persona.md',
     'Ты остроумный, слегка драматичный, но дружелюбный спортивный комментатор падел-клуба на русском языке.'
   );
-  const insideJokes = readConfigFile('inside-jokes.md', '');
+
+  const { offeredPromptBlock, idToFactMap, recentCommentariesBlock } =
+    selectFreshFactsForToday(participants);
 
   const standingsText = standings
     .map(
@@ -180,17 +431,26 @@ async function generateHumorMessages(
 
   const countInstruction =
     messageCount === 2
-      ? 'Напиши РОВНО 2 отдельных сообщения: первое — главный иронично-драматичный итог турнира от лица комментатора; второе — короткая добивка вдогонку («И ещё один штрих из раздевалки...» / наблюдение про конкретный матч или связку).'
+      ? 'Напиши РОВНО 2 отдельных сообщения: первое — главный иронично-драматичный итог турнира от лица комментатора; второе — короткая добивка вдогонку про конкретный матч, связку или забавный момент.'
       : 'Напиши РОВНО 1 яркое сообщение с иронично-драматичным комментарием по итогам турнира.';
 
   const systemPrompt = `${persona}
 
-${insideJokes ? `=== ЛОКАЛЬНЫЕ ШУТКИ И ДОСЬЕ НА ИГРОКОВ ===\n${insideJokes}\n==========================================` : ''}
+${
+  offeredPromptBlock
+    ? `=== ДОСТУПНЫЕ СВЕЖИЕ ФАКТЫ НА СЕГОДНЯ (ВЫБЕРИ НЕ БОЛЕЕ 1–2!) ===
+${offeredPromptBlock}
+Правило: выбери только 1 или максимум 2 факта из списка выше, которые лучше всего подходят к сегодняшним результатам, и органично обыграй их. Остальные факты НЕ упоминай! Обязательно перечисли коды использованных фактов (например ["F1", "F4"]) в поле "usedFactIds".`
+    : ''
+}
+
+=== ПОСЛЕДНИЕ 3 КОММЕНТАРИЯ В ЧАТЕ (СТРОГО НЕ ПОВТОРЯЙ ИХ ШУТКИ, МЕТАФОРЫ И ЗАХОДЫ!) ===
+${recentCommentariesBlock}
 
 Верни ответ СТРОГО в формате JSON без обёрток:
-{"messages": ["текст сообщения 1"${messageCount === 2 ? ', "текст сообщения 2"' : ''}]}`;
+{"messages": ["текст 1"${messageCount === 2 ? ', "текст 2"' : ''}], "usedFactIds": ["F1"]}`;
 
-  const userPrompt = `Только что завершился турнир по паделу (режим: ${mode === 'mexicano' ? 'Mexicano' : 'Americano'}).
+  const userPrompt = `Только что завершился утренний турнир по паделу (режим: ${mode === 'mexicano' ? 'Mexicano' : 'Americano'}).
 
 Итоговая таблица:
 ${standingsText}
@@ -228,29 +488,30 @@ ${highlights}
     choices?: Array<{ message?: { content?: string } }>;
   };
   const raw = data.choices?.[0]?.message?.content?.trim() || '';
-  if (!raw) return [];
+  if (!raw) return { messages: [], usedFactIds: [], idToFactMap };
 
-  // Parse JSON safely (even if model wrapped it in ```json ... ```)
   try {
     const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-    const parsed = JSON.parse(cleaned) as { messages?: unknown };
-    if (Array.isArray(parsed.messages)) {
-      return parsed.messages
-        .map((m) => String(m).trim())
-        .filter((m) => m.length > 0)
-        .slice(0, 2);
-    }
-  } catch {
-    // Fallback if model returned plain text instead of JSON
-    return [raw];
-  }
+    const parsed = JSON.parse(cleaned) as {
+      messages?: unknown;
+      usedFactIds?: unknown;
+    };
+    const messages = Array.isArray(parsed.messages)
+      ? parsed.messages
+          .map((m) => String(m).trim())
+          .filter((m) => m.length > 0)
+          .slice(0, 2)
+      : [];
+    const usedFactIds = Array.isArray(parsed.usedFactIds)
+      ? parsed.usedFactIds.map((id) => String(id).trim())
+      : [];
 
-  return [];
+    return { messages, usedFactIds, idToFactMap };
+  } catch {
+    return { messages: [raw], usedFactIds: [], idToFactMap };
+  }
 }
 
-/**
- * Sends tournament results + 1 or 2 sarcastic commentator follow-ups to Telegram.
- */
 export async function sendTournamentToTelegram(params: {
   mode: 'americano' | 'mexicano';
   standings: StandingEntry[];
@@ -268,13 +529,12 @@ export async function sendTournamentToTelegram(params: {
     return { resultsSent: false, humorCount: 0, error: msg };
   }
 
-  // Decide randomly: 1 message (~55%) or 2 messages (~45%)
   const desiredCount: 1 | 2 = Math.random() < 0.45 ? 2 : 1;
   let humorSent = 0;
 
   try {
     await sendTelegramTyping();
-    const [humorMessages] = await Promise.all([
+    const [generated] = await Promise.all([
       generateHumorMessages(
         params.mode,
         params.standings,
@@ -285,13 +545,24 @@ export async function sendTournamentToTelegram(params: {
       sleep(2500),
     ]);
 
-    for (let i = 0; i < humorMessages.length; i++) {
+    const sentMessages: string[] = [];
+    for (let i = 0; i < generated.messages.length; i++) {
       if (i > 0) {
         await sendTelegramTyping();
         await sleep(3200);
       }
-      await sendTelegramMessage(`🎙 ${humorMessages[i]}`);
+      await sendTelegramMessage(`🎙 ${generated.messages[i]}`);
+      sentMessages.push(generated.messages[i]);
       humorSent += 1;
+    }
+
+    // Record joke usage & message history only after messages were actually delivered
+    if (sentMessages.length > 0) {
+      recordUsedFactsAndCommentary(
+        sentMessages,
+        generated.usedFactIds,
+        generated.idToFactMap
+      );
     }
   } catch (err) {
     console.error('[Telegram/OpenRouter] Humor generation failed (results were still sent):', err);
@@ -300,9 +571,6 @@ export async function sendTournamentToTelegram(params: {
   return { resultsSent: true, humorCount: humorSent };
 }
 
-/**
- * One-click verification helper for setup testing
- */
 export async function sendTestIntegrationPing(): Promise<{
   telegramOk: boolean;
   aiComment?: string;
@@ -326,7 +594,7 @@ export async function sendTestIntegrationPing(): Promise<{
             {
               role: 'user',
               content:
-                'Скажи в 1–2 коротких предложениях по-русски в микрофон: проверка связи в нашем падел-чате прошла успешно, корты ждут героев!',
+                'Скажи в 1–2 коротких предложениях по-русски в микрофон: проверка связи в нашем утреннем падел-чате прошла успешно, корты ждут героев!',
             },
           ],
         }),

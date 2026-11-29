@@ -63,6 +63,20 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS joke_usage (
+    fact_key TEXT PRIMARY KEY,
+    fact_text TEXT NOT NULL,
+    times_used INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS commentary_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    messages_json TEXT NOT NULL,
+    used_keys_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE INDEX IF NOT EXISTS idx_tournaments_status ON tournaments(status);
   CREATE INDEX IF NOT EXISTS idx_tournaments_season ON tournaments(season);
   CREATE INDEX IF NOT EXISTS idx_participants_tournament ON tournament_participants(tournament_id);
