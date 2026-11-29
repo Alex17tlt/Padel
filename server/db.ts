@@ -1,6 +1,11 @@
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  computeTournamentStandings,
+  type MatchRow,
+  type ParticipantRow,
+} from './engine.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
@@ -43,7 +48,7 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed', 'paused')),
     joined_round INTEGER NOT NULL DEFAULT 1,
     final_place INTEGER,
-    points_awarded INTEGER,
+    points_awarded REAL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -87,6 +92,41 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_participants_tournament ON tournament_participants(tournament_id);
   CREATE INDEX IF NOT EXISTS idx_matches_tournament ON matches(tournament_id);
 `);
+
+// Existing finished tournaments may still store place bonuses (+10/+8).
+// Rewrite them to the tournament average score. Safe to run on every startup.
+function recalculateAwardedPoints(): void {
+  const tournaments = db
+    .prepare("SELECT id FROM tournaments WHERE status = 'finished'")
+    .all() as Array<{ id: number }>;
+  if (tournaments.length === 0) return;
+
+  const getParticipants = db.prepare(
+    'SELECT * FROM tournament_participants WHERE tournament_id = ?'
+  );
+  const getMatches = db.prepare(
+    'SELECT * FROM matches WHERE tournament_id = ? AND completed = 1'
+  );
+  const updatePoints = db.prepare(
+    'UPDATE tournament_participants SET points_awarded = ? WHERE id = ?'
+  );
+
+  const tx = db.transaction(() => {
+    for (const tournament of tournaments) {
+      const participants = getParticipants.all(tournament.id) as ParticipantRow[];
+      const matches = getMatches.all(tournament.id) as MatchRow[];
+      const standings = computeTournamentStandings(participants, matches);
+      for (const st of standings) {
+        const pts =
+          !st.isGuest && st.gamesPlayed > 0 ? Number(st.avgPoints.toFixed(2)) : 0;
+        updatePoints.run(pts, st.participantId);
+      }
+    }
+  });
+  tx();
+}
+
+recalculateAwardedPoints();
 
 export function getSeasonLabel(date: Date = new Date()): string {
   const month = date.getMonth();

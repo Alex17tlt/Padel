@@ -81,16 +81,16 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
         {showFormula && (
           <div className="mb-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 p-3.5 text-xs text-slate-700 space-y-1.5">
             <div className="font-bold text-emerald-800">
-              Прозрачная чемпионская система (никаких минусов!):
+              Максимально прозрачная система (по среднему баллу):
             </div>
             <p>
-              Все начинают сезон с <b>0 очков</b>. За каждый сыгранный турнир начисляются только плюсовые очки строго за занятое место:
+              Все начинают сезон с <b>0 очков</b>. После каждого турнира игроку начисляется ровно его <b>средний балл за игру (Ср. балл)</b> в этом турнире:
             </p>
             <p className="font-mono text-emerald-800 bg-white border border-emerald-200 px-2.5 py-1.5 rounded-lg">
-              1м: +10 · 2м: +8 · 3м: +7 · 4м: +6 · 5м: +5 · 6м: +4 · 7м: +3 · 8м: +2 · 9м: +1
+              Набрали 84 мяча за 6 игр → Ср. балл 14.00 → +14.00 в сезон
             </p>
             <p className="text-slate-500">
-              Нажмите на любого игрока в таблице ниже, чтобы увидеть полную расшифровку его очков по каждому турниру.
+              Каждый выигранный мяч на корте идёт в пользу, никаких минусов нет, а разное число сыгранных матчей при отдыхе не влияет на честность. Нажмите на игрока ниже для расшифровки по турнирам.
             </p>
           </div>
         )}
@@ -172,10 +172,10 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
                     <div className="flex items-center gap-3 shrink-0">
                       <div className="text-right">
                         <div className="text-base font-extrabold text-emerald-600 tabular-nums">
-                          +{item.points} очк.
+                          +{item.points.toFixed(2)} очк.
                         </div>
                         <div className="text-[11px] text-slate-400 tabular-nums">
-                          ср. {item.avgTournamentPoints} / турн.
+                          ср. {item.avgTournamentPoints.toFixed(2)} / турн.
                         </div>
                       </div>
                       {expanded ? (
@@ -205,7 +205,7 @@ export const LeaderboardView: React.FC<{ syncTick: number }> = ({ syncTick }) =>
                             <b>{b.place} место</b>
                           </span>
                           <span className="font-bold text-emerald-600">
-                            +{b.pointsAwarded}
+                            +{b.pointsAwarded.toFixed(2)}
                           </span>
                         </div>
                       ))}

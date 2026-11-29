@@ -9,7 +9,6 @@ import {
   MatchRow,
   computeTournamentStandings,
   generateNextRound,
-  getChampionshipPoints,
   computePairAnalytics,
 } from './engine.js';
 import {
@@ -568,7 +567,7 @@ app.post('/api/tournaments/:id/cancel', (req, res) => {
   res.json({ ok: true });
 });
 
-// Finish tournament -> compute standings & positive Championship Points -> send to Telegram + AI Humor
+// Finish tournament -> award average score (Ср. балл) -> send to Telegram + AI Humor
 app.post('/api/tournaments/:id/finish', (req, res) => {
   const tournamentId = Number(req.params.id);
   const tournament = db
@@ -614,7 +613,7 @@ app.post('/api/tournaments/:id/finish', (req, res) => {
 
     for (const st of standings) {
       const pts =
-        !st.isGuest && st.gamesPlayed > 0 ? getChampionshipPoints(st.place) : 0;
+        !st.isGuest && st.gamesPlayed > 0 ? Number(st.avgPoints.toFixed(2)) : 0;
       updateParticipant.run(st.place, pts, st.participantId);
     }
 
@@ -793,16 +792,20 @@ app.get('/api/leaderboard', (req, res) => {
     }
   }
 
-  const allEntries = Array.from(statsByPlayer.values()).map((s) => ({
-    ...s,
-    avgTournamentPoints:
-      s.tournamentsPlayed > 0
-        ? Number((s.points / s.tournamentsPlayed).toFixed(1))
-        : 0,
-    winRate: s.gamesPlayed > 0 ? Math.round((s.gameWins / s.gamesPlayed) * 100) : 0,
-    avgGameScore:
-      s.gamesPlayed > 0 ? Number((s.pointsFor / s.gamesPlayed).toFixed(2)) : 0,
-  }));
+  const allEntries = Array.from(statsByPlayer.values()).map((s) => {
+    const cleanPoints = Number(s.points.toFixed(2));
+    return {
+      ...s,
+      points: cleanPoints,
+      avgTournamentPoints:
+        s.tournamentsPlayed > 0
+          ? Number((cleanPoints / s.tournamentsPlayed).toFixed(2))
+          : 0,
+      winRate: s.gamesPlayed > 0 ? Math.round((s.gameWins / s.gamesPlayed) * 100) : 0,
+      avgGameScore:
+        s.gamesPlayed > 0 ? Number((s.pointsFor / s.gamesPlayed).toFixed(2)) : 0,
+    };
+  });
 
   const activeLeaderboard = allEntries
     .filter((e) => e.tournamentsPlayed > 0)

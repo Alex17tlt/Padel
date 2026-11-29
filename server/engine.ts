@@ -48,16 +48,6 @@ export interface GeneratedMatch {
 }
 
 /**
- * Mild F1-style positive Championship Points:
- * 1st = 10, 2nd = 8, 3rd = 7, 4th = 6, 5th = 5, 6th = 4, 7th = 3, 8th = 2, 9th+ = 1
- */
-export function getChampionshipPoints(place: number): number {
-  const curve = [10, 8, 7, 6, 5, 4, 3, 2, 1];
-  if (place < 1) return 0;
-  return curve[place - 1] ?? 1;
-}
-
-/**
  * Canonical key for a 2v2 match, independent of team order or player order inside teams
  */
 export function canonicalMatchKey(
