@@ -757,10 +757,10 @@ async function evaluateShouldReply(
   standingsText: string,
   senderName: string,
   latestMessageText: string
-): Promise<boolean> {
+): Promise<{ shouldReply: boolean; raw: string }> {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   const model = process.env.OPENROUTER_EVAL_MODEL?.trim();
-  if (!apiKey) return false;
+  if (!apiKey) return { shouldReply: false, raw: '' };
   if (!model) {
     if (!evalModelMissingLogged) {
       evalModelMissingLogged = true;
@@ -768,7 +768,7 @@ async function evaluateShouldReply(
         '[Telegram] OPENROUTER_EVAL_MODEL is not set — live chat replies are skipped.'
       );
     }
-    return false;
+    return { shouldReply: false, raw: '' };
   }
 
   const systemPrompt = `Ты хочешь остроумно пошутить в групповом Telegram-чате коллег, которые играют в падел.
@@ -798,10 +798,10 @@ ${recentChatHistoryText()}
       title: 'Padel Club Live Chat Gate',
     });
     const parsed = parseModelJson(raw);
-    return parsed?.shouldReply === true;
+    return { shouldReply: parsed?.shouldReply === true, raw };
   } catch (err) {
     console.error('[Telegram/OpenRouter] Reply evaluation failed:', err);
-    return false;
+    return { shouldReply: false, raw: '' };
   }
 }
 
@@ -895,8 +895,8 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
   // Anti-spam cooldown. Every message past this point is evaluated.
   if (Date.now() - lastBotReplyAtMs < 5_000) return;
 
-  const shouldReply = await evaluateShouldReply(context.standingsText, senderName, text);
-  if (!shouldReply) return;
+  const evaluation = await evaluateShouldReply(context.standingsText, senderName, text);
+  if (!evaluation.shouldReply) return;
 
   const decision = await generateChatReply(context, senderName, text);
   if (!decision.reply) return;
@@ -912,6 +912,52 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
     decision.usedFactIds,
     decision.idToFactMap
   );
+}
+
+export async function runManualChatReply(text: string, senderName = 'Тест'): Promise<void> {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error('Пустое сообщение');
+
+  const context = loadChatTournamentContext();
+  if (chatBufferTournamentId !== context.tournamentId) {
+    chatBufferTournamentId = context.tournamentId;
+    recentChatBuffer = [];
+  }
+  recentChatBuffer.push({ author: senderName, text: trimmed });
+  if (recentChatBuffer.length > 12) {
+    recentChatBuffer = recentChatBuffer.slice(-12);
+  }
+
+  const evalModel = process.env.OPENROUTER_EVAL_MODEL?.trim() || '(не задана)';
+  console.log(`Оценка, модель: ${evalModel}`);
+  const evaluation = await evaluateShouldReply(context.standingsText, senderName, trimmed);
+  console.log(`Ответ оценки: ${evaluation.raw || '(пусто)'}`);
+  console.log(`shouldReply: ${evaluation.shouldReply}`);
+
+  if (!evaluation.shouldReply) {
+    console.log('Генерацию и отправку пропускаю.');
+    return;
+  }
+
+  const replyModel = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash';
+  console.log(`Генерация ответа, модель: ${replyModel}`);
+  const decision = await generateChatReply(context, senderName, trimmed);
+  if (!decision.reply) {
+    console.log('Модель не вернула текст. В чат ничего не отправлено.');
+    return;
+  }
+
+  console.log(`Ответ: ${decision.reply}`);
+  await sendTelegramTyping();
+  await sleep(2000);
+  await sendTelegramMessage(`🎙 ${decision.reply}`);
+  recentChatBuffer.push({ author: 'Комментатор (ты)', text: decision.reply });
+  recordUsedFactsAndCommentary(
+    [decision.reply],
+    decision.usedFactIds,
+    decision.idToFactMap
+  );
+  console.log(`Отправлено в чат ${process.env.TELEGRAM_CHAT_ID?.trim() || ''}`);
 }
 
 export function clearTelegramDiscussionMemory(): void {

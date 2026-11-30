@@ -22,6 +22,7 @@ COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY config ./config
+COPY scripts/reply-chat.mjs ./scripts/reply-chat.mjs
 
 RUN mkdir -p /app/data/backups
 EXPOSE 3000
