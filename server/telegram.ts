@@ -41,7 +41,7 @@ interface TgUpdate {
 }
 
 let chatBufferTournamentId: number | null = null;
-let recentChatBuffer: Array<{ author: string; text: string }> = [];
+let recentChatBuffer: Array<{ author: string; text: string; messageId?: number }> = [];
 let lastBotReplyAtMs = 0;
 let pollingStarted = false;
 let evalModelMissingLogged = false;
@@ -596,10 +596,7 @@ export async function sendTournamentToTelegram(params: {
       }
       await sendTelegramMessage(`🎙 ${generated.messages[i]}`);
       sentMessages.push(generated.messages[i]);
-      recentChatBuffer.push({
-        author: 'Комментатор (ты)',
-        text: generated.messages[i],
-      });
+      rememberChatLine('Комментатор (ты)', generated.messages[i]);
       humorSent += 1;
     }
 
@@ -703,6 +700,42 @@ function recentChatHistoryText(): string {
     .slice(-8)
     .map((m) => `${m.author}: ${m.text}`)
     .join('\n');
+}
+
+function rememberChatLine(author: string, text: string, messageId?: number): void {
+  recentChatBuffer.push({ author, text, messageId });
+  if (recentChatBuffer.length > 12) {
+    recentChatBuffer = recentChatBuffer.slice(-12);
+  }
+  db.prepare(
+    'INSERT INTO telegram_recent_chat (author, text, message_id) VALUES (?, ?, ?)'
+  ).run(author, text, messageId ?? null);
+  const cutoff = db
+    .prepare('SELECT id FROM telegram_recent_chat ORDER BY id DESC LIMIT 1 OFFSET 49')
+    .get() as { id: number } | undefined;
+  if (cutoff) {
+    db.prepare('DELETE FROM telegram_recent_chat WHERE id < ?').run(cutoff.id);
+  }
+}
+
+function loadRecentChatLines(limit = 8): Array<{
+  author: string;
+  text: string;
+  messageId?: number;
+}> {
+  const rows = db
+    .prepare(
+      `SELECT author, text, message_id
+       FROM telegram_recent_chat
+       ORDER BY id DESC
+       LIMIT ?`
+    )
+    .all(limit) as Array<{ author: string; text: string; message_id: number | null }>;
+  return rows.reverse().map((row) => ({
+    author: row.author,
+    text: row.text,
+    messageId: row.message_id ?? undefined,
+  }));
 }
 
 function parseModelJson(raw: string): Record<string, unknown> | null {
@@ -887,10 +920,7 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
     msg.from.username ||
     'Игрок';
 
-  recentChatBuffer.push({ author: senderName, text });
-  if (recentChatBuffer.length > 12) {
-    recentChatBuffer = recentChatBuffer.slice(-12);
-  }
+  rememberChatLine(senderName, text, msg.message_id);
 
   // Anti-spam cooldown. Every message past this point is evaluated.
   if (Date.now() - lastBotReplyAtMs < 5_000) return;
@@ -906,7 +936,7 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
   await sleep(2000);
   await sendTelegramMessage(`🎙 ${decision.reply}`, undefined, msg.message_id);
 
-  recentChatBuffer.push({ author: 'Комментатор (ты)', text: decision.reply });
+  rememberChatLine('Комментатор (ты)', decision.reply);
   recordUsedFactsAndCommentary(
     [decision.reply],
     decision.usedFactIds,
@@ -914,23 +944,36 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
   );
 }
 
-export async function runManualChatReply(text: string, senderName = 'Тест'): Promise<void> {
-  const trimmed = text.trim();
-  if (!trimmed) throw new Error('Пустое сообщение');
+export async function runManualChatReply(text?: string, senderName = 'Тест'): Promise<void> {
+  const trimmed = text?.trim() ?? '';
+  let author = senderName;
+  let message = trimmed;
+  let replyToMessageId: number | undefined;
+
+  if (!message) {
+    const lines = loadRecentChatLines(8);
+    const latest = [...lines].reverse().find((line) => line.author !== 'Комментатор (ты)');
+    if (!latest) {
+      console.log(
+        'В сохранённом чате пока нет сообщений. Напишите в группу или передайте текст аргументом.'
+      );
+      return;
+    }
+    recentChatBuffer = lines;
+    author = latest.author;
+    message = latest.text;
+    replyToMessageId = latest.messageId;
+    console.log('Последние сообщения:');
+    for (const line of lines) console.log(`${line.author}: ${line.text}`);
+    console.log(`Оцениваю реплику ${author}: ${message}`);
+  } else {
+    rememberChatLine(author, message);
+  }
 
   const context = loadChatTournamentContext();
-  if (chatBufferTournamentId !== context.tournamentId) {
-    chatBufferTournamentId = context.tournamentId;
-    recentChatBuffer = [];
-  }
-  recentChatBuffer.push({ author: senderName, text: trimmed });
-  if (recentChatBuffer.length > 12) {
-    recentChatBuffer = recentChatBuffer.slice(-12);
-  }
-
   const evalModel = process.env.OPENROUTER_EVAL_MODEL?.trim() || '(не задана)';
   console.log(`Оценка, модель: ${evalModel}`);
-  const evaluation = await evaluateShouldReply(context.standingsText, senderName, trimmed);
+  const evaluation = await evaluateShouldReply(context.standingsText, author, message);
   console.log(`Ответ оценки: ${evaluation.raw || '(пусто)'}`);
   console.log(`shouldReply: ${evaluation.shouldReply}`);
 
@@ -941,7 +984,7 @@ export async function runManualChatReply(text: string, senderName = 'Тест'):
 
   const replyModel = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash';
   console.log(`Генерация ответа, модель: ${replyModel}`);
-  const decision = await generateChatReply(context, senderName, trimmed);
+  const decision = await generateChatReply(context, author, message);
   if (!decision.reply) {
     console.log('Модель не вернула текст. В чат ничего не отправлено.');
     return;
@@ -950,8 +993,8 @@ export async function runManualChatReply(text: string, senderName = 'Тест'):
   console.log(`Ответ: ${decision.reply}`);
   await sendTelegramTyping();
   await sleep(2000);
-  await sendTelegramMessage(`🎙 ${decision.reply}`);
-  recentChatBuffer.push({ author: 'Комментатор (ты)', text: decision.reply });
+  await sendTelegramMessage(`🎙 ${decision.reply}`, undefined, replyToMessageId);
+  rememberChatLine('Комментатор (ты)', decision.reply);
   recordUsedFactsAndCommentary(
     [decision.reply],
     decision.usedFactIds,
@@ -964,6 +1007,7 @@ export function clearTelegramDiscussionMemory(): void {
   chatBufferTournamentId = null;
   recentChatBuffer = [];
   lastBotReplyAtMs = 0;
+  db.prepare('DELETE FROM telegram_recent_chat').run();
 }
 
 export function startTelegramChatListener(): void {

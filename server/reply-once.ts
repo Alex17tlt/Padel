@@ -15,15 +15,9 @@ function parseArgs(argv: string[]): { text: string; senderName: string } {
 }
 
 const { text, senderName } = parseArgs(process.argv.slice(2));
-if (!text) {
-  console.error('Укажите текст сообщения.');
-  console.error('  npm run reply -- Сегодня ракетка меня не слушалась');
-  console.error('  npm run reply -- --as Иван Сегодня ракетка меня не слушалась');
-  process.exit(1);
-}
 
 try {
-  await runManualChatReply(text, senderName);
+  await runManualChatReply(text || undefined, text ? senderName : undefined);
 } catch (err) {
   console.error(err instanceof Error ? err.message : err);
   process.exit(1);

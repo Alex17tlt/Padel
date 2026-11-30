@@ -90,6 +90,14 @@ db.exec(`
     results_sent_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS telegram_recent_chat (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    author TEXT NOT NULL,
+    text TEXT NOT NULL,
+    message_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE INDEX IF NOT EXISTS idx_tournaments_status ON tournaments(status);
   CREATE INDEX IF NOT EXISTS idx_tournaments_season ON tournaments(season);
   CREATE INDEX IF NOT EXISTS idx_participants_tournament ON tournament_participants(tournament_id);
@@ -193,6 +201,7 @@ export function resetClubData(): {
       DELETE FROM joke_usage;
       DELETE FROM commentary_history;
       DELETE FROM telegram_discussion_window;
+      DELETE FROM telegram_recent_chat;
     `);
     const hasSequence = db
       .prepare(
