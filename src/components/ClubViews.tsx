@@ -372,7 +372,7 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
             <div className="rounded-3xl bg-gradient-to-br from-amber-50 via-white to-white border border-amber-200 shadow-sm p-5">
               <div className="flex items-center gap-2 text-amber-700 text-xs font-bold uppercase tracking-wider mb-2">
                 <HeartCrack className="w-4 h-4" />
-                Самая драматичная пара (от {minGames} игр)
+                Не лучший дуэт (от {minGames} игр)
               </div>
               {weakest ? (
                 <div>
