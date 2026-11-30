@@ -8,7 +8,8 @@
     "dev:client": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "NODE_ENV=production node dist/server/index.js",
-    "reset": "tsx scripts/reset-db.ts"
+    "reset": "tsx scripts/reset-db.ts",
+    "greet": "tsx scripts/greet-chat.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",
