@@ -554,7 +554,7 @@ export async function sendTournamentToTelegram(params: {
     const html = buildResultsHtml(params.mode, params.standings, completedCount);
     await sendTelegramMessage(html, 'HTML');
 
-    // Remember the last tournament so live-chat replies stay about these results.
+    // Optional context for later chat replies. Replies do not wait for this row.
     const nowIso = new Date().toISOString();
     db.prepare(
       `INSERT INTO telegram_discussion_window (id, tournament_id, results_sent_at)
@@ -619,9 +619,28 @@ export async function sendTournamentToTelegram(params: {
 
 // ============================================================================
 // LIVE CHAT LISTENER
-// Every human message about the last posted tournament is evaluated by a
-// cheap model. Only a "yes" spends the commentator model on a reply.
+// Every human message is evaluated by a cheap model. Only a "yes" spends
+// the commentator model on a reply. A posted tournament, when one exists,
+// is extra context — it is not required.
 // ============================================================================
+function clubPlayersAsParticipants(): ParticipantRow[] {
+  const players = db.prepare('SELECT id, name FROM players').all() as Array<{
+    id: number;
+    name: string;
+  }>;
+  return players.map((p) => ({
+    id: p.id,
+    tournament_id: 0,
+    player_id: p.id,
+    display_name: p.name,
+    is_guest: 0,
+    status: 'active' as const,
+    joined_round: 1,
+    final_place: null,
+    points_awarded: null,
+  }));
+}
+
 function loadPostedTournament(tournamentId: number): {
   participants: ParticipantRow[];
   standingsText: string;
@@ -651,6 +670,31 @@ function loadPostedTournament(tournamentId: number): {
     participants,
     standingsText,
     highlights: buildMatchHighlights(participants, matches),
+  };
+}
+
+function loadChatTournamentContext(): {
+  tournamentId: number | null;
+  participants: ParticipantRow[];
+  standingsText: string;
+  highlights: string;
+} {
+  const windowRow = db
+    .prepare('SELECT tournament_id FROM telegram_discussion_window WHERE id = 1')
+    .get() as { tournament_id: number } | undefined;
+
+  if (!windowRow) {
+    return {
+      tournamentId: null,
+      participants: clubPlayersAsParticipants(),
+      standingsText: '',
+      highlights: '',
+    };
+  }
+
+  return {
+    tournamentId: windowRow.tournament_id,
+    ...loadPostedTournament(windowRow.tournament_id),
   };
 }
 
@@ -710,7 +754,7 @@ async function completeOpenRouterChat(params: {
 }
 
 async function evaluateShouldReply(
-  tournamentId: number,
+  standingsText: string,
   senderName: string,
   latestMessageText: string
 ): Promise<boolean> {
@@ -727,8 +771,7 @@ async function evaluateShouldReply(
     return false;
   }
 
-  const { standingsText } = loadPostedTournament(tournamentId);
-  const systemPrompt = `Ты решаешь, уместно ли спортивному комментатору встрять в групповой Telegram-чат коллег после турнира по паделу.
+  const systemPrompt = `Ты решаешь, уместно ли спортивному комментатору встрять в групповой Telegram-чат коллег, которые играют в падел.
 
 Верни "shouldReply": false, если сообщение финансовое (оплата корта, чеки, созвоны, работа) или односложное («ок», «спасибо», «+»).
 Верни "shouldReply": true в остальных случаях или если в реплике обсуждают игру, счёт, партнёров, удары, машины, оправдания или подкалывают друг друга и так далее — то есть есть повод для остроумного комментария.
@@ -736,10 +779,10 @@ async function evaluateShouldReply(
 Верни ответ СТРОГО в формате JSON без обёрток:
 {"shouldReply": false}`;
 
-  const userPrompt = `Итоги последнего турнира:
-${standingsText}
-
-Последние сообщения в чате:
+  const standingsBlock = standingsText
+    ? `Итоги последнего турнира:\n${standingsText}\n\n`
+    : '';
+  const userPrompt = `${standingsBlock}Последние сообщения в чате:
 ${recentChatHistoryText()}
 
 Новое сообщение от «${senderName}»:
@@ -763,7 +806,7 @@ ${recentChatHistoryText()}
 }
 
 async function generateChatReply(
-  tournamentId: number,
+  context: { participants: ParticipantRow[]; standingsText: string; highlights: string },
   senderName: string,
   latestMessageText: string
 ): Promise<{
@@ -776,9 +819,8 @@ async function generateChatReply(
   if (!apiKey) return empty;
 
   const model = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash';
-  const { participants, standingsText, highlights } = loadPostedTournament(tournamentId);
   const persona = readConfigFile('commentator-persona.md', '');
-  const { offeredPromptBlock, idToFactMap } = selectFreshFactsForToday(participants);
+  const { offeredPromptBlock, idToFactMap } = selectFreshFactsForToday(context.participants);
 
   const systemPrompt = `${persona}
 
@@ -790,13 +832,10 @@ ${offeredPromptBlock || '(фактов нет)'}
 Верни ответ СТРОГО в формате JSON без обёрток:
 {"reply": "текст ответа", "usedFactIds": []}`;
 
-  const userPrompt = `Итоги последнего турнира:
-${standingsText}
-
-Матчи:
-${highlights}
-
-Последние сообщения в чате:
+  const tournamentBlock = context.standingsText
+    ? `Итоги последнего турнира:\n${context.standingsText}\n\nМатчи:\n${context.highlights}\n\n`
+    : '';
+  const userPrompt = `${tournamentBlock}Последние сообщения в чате:
 ${recentChatHistoryText()}
 
 Новое сообщение от «${senderName}», на которое ты отвечаешь:
@@ -835,23 +874,11 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
   const text = (msg.text || msg.caption || '').trim();
   if (text.length < 3 || text.startsWith('/')) return;
 
-  // Replies stay about the last tournament whose results were posted.
-  const windowRow = db
-    .prepare('SELECT tournament_id, results_sent_at FROM telegram_discussion_window WHERE id = 1')
-    .get() as { tournament_id: number; results_sent_at: string } | undefined;
-
-  if (!windowRow) return;
-
-  const resultsSentMs = new Date(windowRow.results_sent_at).getTime();
-  const nowMs = Date.now();
-  if (!Number.isFinite(resultsSentMs)) return;
-  if (msg.date * 1000 < resultsSentMs - 10_000) {
-    return; // Message predates tournament finish
-  }
+  const context = loadChatTournamentContext();
 
   // Buffer recent messages so the model can follow the conversation.
-  if (chatBufferTournamentId !== windowRow.tournament_id) {
-    chatBufferTournamentId = windowRow.tournament_id;
+  if (chatBufferTournamentId !== context.tournamentId) {
+    chatBufferTournamentId = context.tournamentId;
     recentChatBuffer = [];
   }
 
@@ -866,12 +893,12 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
   }
 
   // Anti-spam cooldown. Every message past this point is evaluated.
-  if (nowMs - lastBotReplyAtMs < 5_000) return;
+  if (Date.now() - lastBotReplyAtMs < 5_000) return;
 
-  const shouldReply = await evaluateShouldReply(windowRow.tournament_id, senderName, text);
+  const shouldReply = await evaluateShouldReply(context.standingsText, senderName, text);
   if (!shouldReply) return;
 
-  const decision = await generateChatReply(windowRow.tournament_id, senderName, text);
+  const decision = await generateChatReply(context, senderName, text);
   if (!decision.reply) return;
 
   lastBotReplyAtMs = Date.now();
