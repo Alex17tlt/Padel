@@ -209,9 +209,6 @@ export const TournamentView: React.FC<TournamentViewProps> = ({
                 }`}
               >
                 <div className="font-bold text-sm">Americano</div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  Каждый играет с каждым по очереди
-                </div>
               </button>
               <button
                 type="button"
@@ -223,9 +220,6 @@ export const TournamentView: React.FC<TournamentViewProps> = ({
                 }`}
               >
                 <div className="font-bold text-sm">Mexicano</div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  Пары по текущему месту (#1+#4 vs #2+#3)
-                </div>
               </button>
             </div>
           </div>
@@ -247,7 +241,7 @@ export const TournamentView: React.FC<TournamentViewProps> = ({
                       : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  {c === 1 ? '1 корт (4 в игре)' : '2 корта (от 8 чел.)'}
+                  {c === 1 ? '1 корт' : '2 корта (от 8 чел.)'}
                 </button>
               ))}
             </div>
