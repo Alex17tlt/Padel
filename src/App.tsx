@@ -154,7 +154,7 @@ export const App: React.FC = () => {
         <div className="max-w-lg mx-auto px-4 h-13 flex items-center justify-between">
           <div className="flex items-center gap-2 font-extrabold tracking-tight text-slate-900">
             <span className="text-lg">🎾</span>
-            <span>Padel Club</span>
+            <span>Seven Group</span>
             {activeTournament && (
               <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
                 Идёт игра
