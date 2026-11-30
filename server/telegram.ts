@@ -817,6 +817,12 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
   );
 }
 
+export function clearTelegramDiscussionMemory(): void {
+  chatBufferTournamentId = null;
+  recentChatBuffer = [];
+  lastBotReplyAtMs = 0;
+}
+
 export function startTelegramChatListener(): void {
   if (pollingStarted) return;
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();

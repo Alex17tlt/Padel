@@ -3,7 +3,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import fs from 'node:fs';
-import { db, createDatabaseBackup, getSeasonLabel } from './db.js';
+import { db, createDatabaseBackup, getSeasonLabel, resetClubData } from './db.js';
 import {
   ParticipantRow,
   MatchRow,
@@ -15,6 +15,7 @@ import {
   sendTournamentToTelegram,
   sendTestIntegrationPing,
   startTelegramChatListener,
+  clearTelegramDiscussionMemory,
 } from './telegram.js';
 
 const app = express();
@@ -978,6 +979,31 @@ app.delete('/api/tournaments/:id', (req, res) => {
   db.prepare('DELETE FROM tournaments WHERE id = ?').run(tournamentId);
   broadcastSync('tournament_deleted');
   res.json({ ok: true });
+});
+
+app.post('/api/reset', (req, res) => {
+  const confirm = String(req.body?.confirm || '').trim().toLocaleUpperCase('ru-RU');
+  if (confirm !== 'СБРОС') {
+    res.status(400).json({ error: 'Введите слово СБРОС, чтобы стереть клуб' });
+    return;
+  }
+  try {
+    const result = resetClubData();
+    clearTelegramDiscussionMemory();
+    broadcastSync('club_reset');
+    res.json({
+      ok: true,
+      backupFile: path.basename(result.backupFile),
+      deleted: result.deleted,
+    });
+  } catch (err) {
+    console.error('[Reset] Failed:', err);
+    const message =
+      err instanceof Error && err.message.startsWith('Не удалось')
+        ? err.message
+        : 'Не удалось очистить базу';
+    res.status(500).json({ error: message });
+  }
 });
 
 app.post('/api/telegram/test', async (_req, res) => {

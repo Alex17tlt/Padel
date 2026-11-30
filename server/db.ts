@@ -13,12 +13,15 @@ const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
-const DB_PATH = path.join(DATA_DIR, 'padel.db');
+const DB_PATH = process.env.PADEL_DB_PATH
+  ? path.resolve(process.env.PADEL_DB_PATH)
+  : path.join(DATA_DIR, 'padel.db');
 
 export const db = new Database(DB_PATH);
 
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS players (
@@ -136,7 +139,7 @@ export function getSeasonLabel(date: Date = new Date()): string {
   return `${q}/${year}`;
 }
 
-export function createDatabaseBackup(reason: string): void {
+export function createDatabaseBackup(reason: string): string | null {
   try {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const safeReason = reason.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -156,7 +159,51 @@ export function createDatabaseBackup(reason: string): void {
     for (const old of files.slice(25)) {
       fs.unlinkSync(old.fullPath);
     }
+    return targetPath;
   } catch (err) {
     console.error('[Backup] Failed to create DB snapshot:', err);
+    return null;
   }
+}
+
+export function resetClubData(): {
+  backupFile: string;
+  deleted: { players: number; tournaments: number; matches: number };
+} {
+  const deleted = db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM players) AS players,
+         (SELECT COUNT(*) FROM tournaments) AS tournaments,
+         (SELECT COUNT(*) FROM matches) AS matches`
+    )
+    .get() as { players: number; tournaments: number; matches: number };
+
+  const backupFile = createDatabaseBackup('before-full-reset');
+  if (!backupFile) {
+    throw new Error('Не удалось сделать резервную копию. Данные не тронуты.');
+  }
+
+  const wipe = db.transaction(() => {
+    db.exec(`
+      DELETE FROM matches;
+      DELETE FROM tournament_participants;
+      DELETE FROM tournaments;
+      DELETE FROM players;
+      DELETE FROM joke_usage;
+      DELETE FROM commentary_history;
+      DELETE FROM telegram_discussion_window;
+    `);
+    const hasSequence = db
+      .prepare(
+        "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'"
+      )
+      .get();
+    if (hasSequence) {
+      db.exec('DELETE FROM sqlite_sequence');
+    }
+  });
+  wipe();
+
+  return { backupFile, deleted };
 }
