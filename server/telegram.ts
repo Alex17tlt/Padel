@@ -40,11 +40,11 @@ interface TgUpdate {
   message?: TgMessage;
 }
 
-const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
 let chatBufferTournamentId: number | null = null;
 let recentChatBuffer: Array<{ author: string; text: string }> = [];
 let lastBotReplyAtMs = 0;
 let pollingStarted = false;
+let evalModelMissingLogged = false;
 
 function escapeHtml(str: string): string {
   return str
@@ -554,7 +554,7 @@ export async function sendTournamentToTelegram(params: {
     const html = buildResultsHtml(params.mode, params.standings, completedCount);
     await sendTelegramMessage(html, 'HTML');
 
-    // Open the 3-hour post-tournament live chat reply window!
+    // Remember the last tournament so live-chat replies stay about these results.
     const nowIso = new Date().toISOString();
     db.prepare(
       `INSERT INTO telegram_discussion_window (id, tournament_id, results_sent_at)
@@ -618,24 +618,15 @@ export async function sendTournamentToTelegram(params: {
 }
 
 // ============================================================================
-// LIVE CHAT LISTENER (Active ONLY for 3 hours after tournament results,
-// 25% probability roll + LLM context check before replying)
+// LIVE CHAT LISTENER
+// Every human message about the last posted tournament is evaluated by a
+// cheap model. Only a "yes" spends the commentator model on a reply.
 // ============================================================================
-async function evaluateAndGenerateChatReply(
-  tournamentId: number,
-  senderName: string,
-  latestMessageText: string
-): Promise<{
-  shouldReply: boolean;
-  reply: string;
-  usedFactIds: string[];
-  idToFactMap: Map<string, JokeFact>;
-}> {
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) {
-    return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap: new Map() };
-  }
-
+function loadPostedTournament(tournamentId: number): {
+  participants: ParticipantRow[];
+  standingsText: string;
+  highlights: string;
+} {
   const participants = db
     .prepare('SELECT * FROM tournament_participants WHERE tournament_id = ?')
     .all(tournamentId) as ParticipantRow[];
@@ -656,89 +647,180 @@ async function evaluateAndGenerateChatReply(
     )
     .join('\n');
 
-  const highlights = buildMatchHighlights(participants, matches);
-  const persona = readConfigFile('commentator-persona.md', '');
-  const { offeredPromptBlock, idToFactMap } = selectFreshFactsForToday(participants);
+  return {
+    participants,
+    standingsText,
+    highlights: buildMatchHighlights(participants, matches),
+  };
+}
 
-  const chatHistoryText = recentChatBuffer
+function recentChatHistoryText(): string {
+  return recentChatBuffer
     .slice(-8)
     .map((m) => `${m.author}: ${m.text}`)
     .join('\n');
+}
+
+function parseModelJson(raw: string): Record<string, unknown> | null {
+  try {
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    const parsed = JSON.parse(cleaned) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+async function completeOpenRouterChat(params: {
+  apiKey: string;
+  model: string;
+  temperature: number;
+  systemPrompt: string;
+  userPrompt: string;
+  title: string;
+}): Promise<string> {
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.PUBLIC_APP_URL || 'http://localhost:3000',
+      'X-Title': params.title,
+    },
+    body: JSON.stringify({
+      model: params.model,
+      temperature: params.temperature,
+      messages: [
+        { role: 'system', content: params.systemPrompt },
+        { role: 'user', content: params.userPrompt },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`OpenRouter error (${res.status}): ${errText}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return data.choices?.[0]?.message?.content?.trim() || '';
+}
+
+async function evaluateShouldReply(
+  tournamentId: number,
+  senderName: string,
+  latestMessageText: string
+): Promise<boolean> {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  const model = process.env.OPENROUTER_EVAL_MODEL?.trim();
+  if (!apiKey) return false;
+  if (!model) {
+    if (!evalModelMissingLogged) {
+      evalModelMissingLogged = true;
+      console.warn(
+        '[Telegram] OPENROUTER_EVAL_MODEL is not set — live chat replies are skipped.'
+      );
+    }
+    return false;
+  }
+
+  const { standingsText } = loadPostedTournament(tournamentId);
+  const systemPrompt = `Ты решаешь, уместно ли спортивному комментатору встрять в групповой Telegram-чат коллег после турнира по паделу.
+
+Верни "shouldReply": false, если сообщение чисто рабочее, финансовое (оплата корта, чеки, созвоны, работа), односложное («ок», «спасибо», «+») или если для хорошей органичной шутки нет повода.
+Верни "shouldReply": true если в реплике обсуждают игру, счёт, партнёров, удары, машины, оправдания или подкалывают друг друга и так далее — то есть есть хороший повод для остроумного комментария.
+
+Верни ответ СТРОГО в формате JSON без обёрток:
+{"shouldReply": false}`;
+
+  const userPrompt = `Итоги последнего турнира:
+${standingsText}
+
+Последние сообщения в чате:
+${recentChatHistoryText()}
+
+Новое сообщение от «${senderName}»:
+«${latestMessageText}»`;
+
+  try {
+    const raw = await completeOpenRouterChat({
+      apiKey,
+      model,
+      temperature: 0,
+      systemPrompt,
+      userPrompt,
+      title: 'Padel Club Live Chat Gate',
+    });
+    const parsed = parseModelJson(raw);
+    return parsed?.shouldReply === true;
+  } catch (err) {
+    console.error('[Telegram/OpenRouter] Reply evaluation failed:', err);
+    return false;
+  }
+}
+
+async function generateChatReply(
+  tournamentId: number,
+  senderName: string,
+  latestMessageText: string
+): Promise<{
+  reply: string;
+  usedFactIds: string[];
+  idToFactMap: Map<string, JokeFact>;
+}> {
+  const empty = { reply: '', usedFactIds: [] as string[], idToFactMap: new Map<string, JokeFact>() };
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) return empty;
 
   const model = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash';
+  const { participants, standingsText, highlights } = loadPostedTournament(tournamentId);
+  const persona = readConfigFile('commentator-persona.md', '');
+  const { offeredPromptBlock, idToFactMap } = selectFreshFactsForToday(participants);
 
   const systemPrompt = `${persona}
 
-Ты находишься в групповом Telegram-чате коллег в течение 3 часов после завершения утреннего турнира по паделу, пока игроки обсуждают итоги.
-
-ШАГ 1 — РЕШИ, УМЕСТНО ЛИ ВСТРЯТЬ В РАЗГОВОР ("shouldReply"):
-- Верни "shouldReply": false, если сообщение чисто рабочее, бытовое, финансовое (оплата корта, чеки, созвоны, работа), односложное («ок», «спасибо», «+») или если для хорошей органичной шутки нет повода.
-- Верни "shouldReply": true ТОЛЬКО если в реплике обсуждают сегодняшнюю игру, счёт, партнёров, удары, оправдания или подкалывают друг друга — то есть есть отличный повод для остроумного комментария!
-
-ШАГ 2 — ЕСЛИ "shouldReply": true:
-- Напиши короткий, меткий ответ (1–2 предложения) в своём ироничном стиле спортивного комментатора. Помни про уважительный тон (в чате есть боссы!).
-- При желании можешь (но не обязан) использовать максимум 1 свежий факт из списка ниже, если он идеально вписывается:
+Ты в групповом Telegram-чате коллег, которые играют в падел и работают вместе.
+Напиши короткий, меткий ответ (1–2 предложения) в своём ироничном стиле спортивного комментатора. Помни про уважительный тон.
+При желании можешь (но не обязан) использовать максимум 1 свежий факт из списка ниже, если он хорошо вписывается:
 ${offeredPromptBlock || '(фактов нет)'}
 
 Верни ответ СТРОГО в формате JSON без обёрток:
-{"shouldReply": true, "reply": "текст ответа", "usedFactIds": []}`;
+{"reply": "текст ответа", "usedFactIds": []}`;
 
-  const userPrompt = `Итоги сегодняшнего турнира:
+  const userPrompt = `Итоги последнего турнира:
 ${standingsText}
 
 Матчи:
 ${highlights}
 
 Последние сообщения в чате:
-${chatHistoryText}
+${recentChatHistoryText()}
 
-Новое сообщение от «${senderName}», на которое ты думаешь ответить:
+Новое сообщение от «${senderName}», на которое ты отвечаешь:
 «${latestMessageText}»`;
 
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': process.env.PUBLIC_APP_URL || 'http://localhost:3000',
-      'X-Title': 'Padel Club Live Chat Bot',
-    },
-    body: JSON.stringify({
+  try {
+    const raw = await completeOpenRouterChat({
+      apiKey,
       model,
       temperature: 0.8,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-    }),
-  });
-
-  if (!res.ok) {
-    return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap };
-  }
-
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const raw = data.choices?.[0]?.message?.content?.trim() || '';
-  if (!raw) return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap };
-
-  try {
-    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-    const parsed = JSON.parse(cleaned) as {
-      shouldReply?: unknown;
-      reply?: unknown;
-      usedFactIds?: unknown;
-    };
-    const shouldReply = parsed.shouldReply === true;
+      systemPrompt,
+      userPrompt,
+      title: 'Padel Club Live Chat Bot',
+    });
+    const parsed = parseModelJson(raw);
+    if (!parsed) return { ...empty, idToFactMap };
     const reply = typeof parsed.reply === 'string' ? parsed.reply.trim() : '';
     const usedFactIds = Array.isArray(parsed.usedFactIds)
       ? parsed.usedFactIds.map((x) => String(x).trim())
       : [];
-
-    return { shouldReply: shouldReply && reply.length > 0, reply, usedFactIds, idToFactMap };
-  } catch {
-    return { shouldReply: false, reply: '', usedFactIds: [], idToFactMap };
+    return { reply, usedFactIds, idToFactMap };
+  } catch (err) {
+    console.error('[Telegram/OpenRouter] Chat reply generation failed:', err);
+    return { ...empty, idToFactMap };
   }
 }
 
@@ -753,7 +835,7 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
   const text = (msg.text || msg.caption || '').trim();
   if (text.length < 3 || text.startsWith('/')) return;
 
-  // 1. Strictly enforce the 3-hour post-tournament window
+  // Replies stay about the last tournament whose results were posted.
   const windowRow = db
     .prepare('SELECT tournament_id, results_sent_at FROM telegram_discussion_window WHERE id = 1')
     .get() as { tournament_id: number; results_sent_at: string } | undefined;
@@ -762,14 +844,12 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
 
   const resultsSentMs = new Date(windowRow.results_sent_at).getTime();
   const nowMs = Date.now();
-  if (!Number.isFinite(resultsSentMs) || nowMs - resultsSentMs > THREE_HOURS_MS) {
-    return; // Past 3 hours — stay completely silent!
-  }
+  if (!Number.isFinite(resultsSentMs)) return;
   if (msg.date * 1000 < resultsSentMs - 10_000) {
     return; // Message predates tournament finish
   }
 
-  // 2. Buffer recent messages so the AI understands the conversation flow
+  // Buffer recent messages so the model can follow the conversation.
   if (chatBufferTournamentId !== windowRow.tournament_id) {
     chatBufferTournamentId = windowRow.tournament_id;
     recentChatBuffer = [];
@@ -785,24 +865,14 @@ async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
     recentChatBuffer = recentChatBuffer.slice(-12);
   }
 
-  // 3. Anti-spam cooldown (35s) + 25% probability roll
-  if (nowMs - lastBotReplyAtMs < 35_000) return;
+  // Anti-spam cooldown. Every message past this point is evaluated.
+  if (nowMs - lastBotReplyAtMs < 5_000) return;
 
-  const probability = Number(process.env.BOT_REPLY_PROBABILITY || 0.25);
-  if (Math.random() >= probability) {
-    return; // 75% of messages skipped right here
-  }
+  const shouldReply = await evaluateShouldReply(windowRow.tournament_id, senderName, text);
+  if (!shouldReply) return;
 
-  // 4. Ask LLM whether context makes sense for a joke & generate reply
-  const decision = await evaluateAndGenerateChatReply(
-    windowRow.tournament_id,
-    senderName,
-    text
-  );
-
-  if (!decision.shouldReply || !decision.reply) {
-    return;
-  }
+  const decision = await generateChatReply(windowRow.tournament_id, senderName, text);
+  if (!decision.reply) return;
 
   lastBotReplyAtMs = Date.now();
   await sendTelegramTyping();
@@ -850,7 +920,7 @@ export function startTelegramChatListener(): void {
       console.warn('[Telegram Poll] Initial offset check failed:', err);
     }
 
-    console.log('🎙 Telegram post-tournament chat listener active (3h window, 25% chance)');
+    console.log('🎙 Telegram chat listener active (replies on game talk, 5s cooldown)');
 
     while (true) {
       try {
