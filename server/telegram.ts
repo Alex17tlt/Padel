@@ -297,18 +297,21 @@ function recordUsedFactsAndCommentary(
   }
 }
 
-async function sendTelegramMessage(
+async function postTelegramMessage(
+  chatId: string,
   text: string,
-  parseMode?: 'HTML',
-  replyToMessageId?: number,
-  maxRetries = 3
+  options: {
+    parseMode?: 'HTML';
+    replyToMessageId?: number;
+    threadId?: string;
+    maxRetries?: number;
+  } = {}
 ): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-  const threadId = process.env.TELEGRAM_THREAD_ID?.trim();
+  const maxRetries = options.maxRetries ?? 3;
 
-  if (!token || !chatId) {
-    throw new Error('TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID не заданы в .env');
+  if (!token) {
+    throw new Error('TELEGRAM_BOT_TOKEN не задан в .env');
   }
 
   const payload: Record<string, unknown> = {
@@ -316,10 +319,10 @@ async function sendTelegramMessage(
     text,
     disable_web_page_preview: true,
   };
-  if (parseMode) payload.parse_mode = parseMode;
-  if (threadId) payload.message_thread_id = Number(threadId);
-  if (replyToMessageId) {
-    payload.reply_to_message_id = replyToMessageId;
+  if (options.parseMode) payload.parse_mode = options.parseMode;
+  if (options.threadId) payload.message_thread_id = Number(options.threadId);
+  if (options.replyToMessageId) {
+    payload.reply_to_message_id = options.replyToMessageId;
     payload.allow_sending_without_reply = true;
   }
 
@@ -356,6 +359,38 @@ async function sendTelegramMessage(
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+async function sendTelegramMessage(
+  text: string,
+  parseMode?: 'HTML',
+  replyToMessageId?: number,
+  maxRetries = 3
+): Promise<void> {
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  const threadId = process.env.TELEGRAM_THREAD_ID?.trim();
+
+  if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) {
+    throw new Error('TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID не заданы в .env');
+  }
+
+  await postTelegramMessage(chatId, text, {
+    parseMode,
+    replyToMessageId,
+    threadId,
+    maxRetries,
+  });
+}
+
+/** Private test delivery. Does not use the group chat or a topic thread. */
+export async function sendTelegramDirect(
+  chatId: string,
+  text: string,
+  parseMode?: 'HTML'
+): Promise<void> {
+  const target = chatId.trim();
+  if (!target) throw new Error('Не задан chat id для личной отправки');
+  await postTelegramMessage(target, text, { parseMode });
+}
+
 async function sendTelegramTyping(): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -380,7 +415,7 @@ async function sendTelegramTyping(): Promise<void> {
   }
 }
 
-function buildResultsHtml(
+export function buildResultsHtml(
   mode: 'americano' | 'mexicano',
   standings: StandingEntry[],
   totalGames: number
@@ -590,6 +625,27 @@ ${highlights}
   } catch {
     return { messages: [raw], usedFactIds: [], idToFactMap };
   }
+}
+
+/**
+ * Same commentator as a finished tournament, without saving the joke,
+ * the fact usage, or the discussion window.
+ */
+export async function previewTournamentHumor(params: {
+  mode: 'americano' | 'mexicano';
+  standings: StandingEntry[];
+  participants: ParticipantRow[];
+  matches: MatchRow[];
+}): Promise<{ messages: string[] }> {
+  const desiredCount: 1 | 2 = Math.random() < 0.45 ? 2 : 1;
+  const generated = await generateHumorMessages(
+    params.mode,
+    params.standings,
+    params.participants,
+    params.matches,
+    desiredCount
+  );
+  return { messages: generated.messages };
 }
 
 export async function sendTournamentToTelegram(params: {

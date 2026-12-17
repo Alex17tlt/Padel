@@ -9,6 +9,7 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "NODE_ENV=production node dist/server/index.js",
     "reset": "tsx scripts/reset-db.ts",
+    "joke:preview": "tsx scripts/preview-joke.ts",
     "greet": "node scripts/greet-chat.mjs",
     "reply": "node scripts/reply-chat.mjs"
   },
