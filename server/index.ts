@@ -1,8 +1,11 @@
 import 'dotenv/config';
+import dns from 'node:dns';
 import express, { Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import fs from 'node:fs';
+
+dns.setDefaultResultOrder('ipv4first');
 import { db, createDatabaseBackup, getSeasonLabel, resetClubData } from './db.js';
 import {
   ParticipantRow,
@@ -269,6 +272,59 @@ function getFullTournamentPayload(tournamentId: number) {
   const standings = computeTournamentStandings(participants, matches);
 
   return { tournament, participants, matches, standings };
+}
+
+export async function attemptSendTournamentTelegram(tournamentId: number): Promise<boolean> {
+  const payload = getFullTournamentPayload(tournamentId);
+  if (!payload) return false;
+  const t = payload.tournament as {
+    id: number;
+    mode: 'americano' | 'mexicano';
+    telegram_sent?: number;
+    status: string;
+  };
+  if (t.status !== 'finished') return false;
+  if (t.telegram_sent === 1) return true;
+
+  try {
+    const result = await sendTournamentToTelegram({
+      tournamentId,
+      mode: t.mode,
+      standings: payload.standings,
+      participants: payload.participants,
+      matches: payload.matches,
+    });
+    if (result.resultsSent) {
+      db.prepare('UPDATE tournaments SET telegram_sent = 1 WHERE id = ?').run(tournamentId);
+      broadcastSync('telegram_sent');
+      return true;
+    }
+  } catch (err) {
+    console.error(`[Tournament ${tournamentId} TG] Error:`, err);
+  }
+  return false;
+}
+
+function checkUnsentFinishedTournaments(): void {
+  try {
+    const unsent = db
+      .prepare(
+        `SELECT id FROM tournaments
+         WHERE status = 'finished' AND telegram_sent = 0
+           AND finished_at >= datetime('now', '-24 hours')
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get() as { id: number } | undefined;
+
+    if (unsent) {
+      console.log(`[Telegram Auto-Sync] Found unsent finished tournament #${unsent.id}. Retrying...`);
+      attemptSendTournamentTelegram(unsent.id).catch((err) =>
+        console.error(`[Telegram Auto-Sync] Failed for #${unsent.id}:`, err)
+      );
+    }
+  } catch (err) {
+    console.error('[Telegram Auto-Sync] Check error:', err);
+  }
 }
 
 // --- Active Tournament Endpoints ---
@@ -631,23 +687,21 @@ app.post('/api/tournaments/:id/finish', (req, res) => {
   createDatabaseBackup(`finish-t${tournamentId}`);
   broadcastSync('tournament_finished');
 
-  // Send Telegram report + OpenRouter sarcastic commentary in background
-  sendTournamentToTelegram({
-    tournamentId,
-    mode: tournament.mode,
-    standings,
-    participants,
-    matches,
-  })
-    .then((tgResult) => {
-      if (tgResult.resultsSent) {
-        db.prepare('UPDATE tournaments SET telegram_sent = 1 WHERE id = ?').run(
-          tournamentId
-        );
-        broadcastSync('telegram_sent');
-      }
-    })
-    .catch((err) => console.error('[Finish TG]', err));
+  // Send Telegram report + OpenRouter sarcastic commentary in background with automatic retries
+  (async () => {
+    // Attempt 1: immediate
+    const ok1 = await attemptSendTournamentTelegram(tournamentId);
+    if (ok1) return;
+
+    // Attempt 2: after 8s
+    await new Promise((r) => setTimeout(r, 8_000));
+    const ok2 = await attemptSendTournamentTelegram(tournamentId);
+    if (ok2) return;
+
+    // Attempt 3: after 25s
+    await new Promise((r) => setTimeout(r, 25_000));
+    await attemptSendTournamentTelegram(tournamentId);
+  })().catch((err) => console.error('[Finish TG Background]', err));
 
   res.json({ finishedTournament: getFullTournamentPayload(tournamentId) });
 });
@@ -1031,4 +1085,6 @@ if (fs.existsSync(clientDist)) {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`🎾 Padel Club server running on http://0.0.0.0:${PORT}`);
   startTelegramChatListener();
+  checkUnsentFinishedTournaments();
+  setInterval(checkUnsentFinishedTournaments, 2 * 60 * 1000);
 });
