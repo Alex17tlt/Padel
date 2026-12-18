@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db } from './db.js';
@@ -8,6 +9,20 @@ import {
   ParticipantRow,
   StandingEntry,
 } from './engine.js';
+
+dns.setDefaultResultOrder('ipv4first');
+
+function formatError(err: unknown): string {
+  if (err instanceof Error) {
+    const cause = (err as { cause?: unknown }).cause;
+    if (cause) {
+      const causeStr = cause instanceof Error ? cause.message : String(cause);
+      return `${err.message} (cause: ${causeStr})`;
+    }
+    return err.message;
+  }
+  return String(err);
+}
 
 interface JokeFact {
   key: string;
@@ -282,17 +297,21 @@ function recordUsedFactsAndCommentary(
   }
 }
 
-async function sendTelegramMessage(
+async function postTelegramMessage(
+  chatId: string,
   text: string,
-  parseMode?: 'HTML',
-  replyToMessageId?: number
+  options: {
+    parseMode?: 'HTML';
+    replyToMessageId?: number;
+    threadId?: string;
+    maxRetries?: number;
+  } = {}
 ): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-  const threadId = process.env.TELEGRAM_THREAD_ID?.trim();
+  const maxRetries = options.maxRetries ?? 3;
 
-  if (!token || !chatId) {
-    throw new Error('TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID не заданы в .env');
+  if (!token) {
+    throw new Error('TELEGRAM_BOT_TOKEN не задан в .env');
   }
 
   const payload: Record<string, unknown> = {
@@ -300,23 +319,76 @@ async function sendTelegramMessage(
     text,
     disable_web_page_preview: true,
   };
-  if (parseMode) payload.parse_mode = parseMode;
-  if (threadId) payload.message_thread_id = Number(threadId);
-  if (replyToMessageId) {
-    payload.reply_to_message_id = replyToMessageId;
+  if (options.parseMode) payload.parse_mode = options.parseMode;
+  if (options.threadId) payload.message_thread_id = Number(options.threadId);
+  if (options.replyToMessageId) {
+    payload.reply_to_message_id = options.replyToMessageId;
     payload.allow_sending_without_reply = true;
   }
 
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15_000),
+      });
 
-  if (!res.ok) {
-    const errBody = await res.text();
-    throw new Error(`Telegram API error (${res.status}): ${errBody}`);
+      if (!res.ok) {
+        const errBody = await res.text();
+        throw new Error(`Telegram API error (${res.status}): ${errBody}`);
+      }
+
+      return;
+    } catch (err) {
+      lastError = err;
+      const formatted = formatError(err);
+      if (attempt < maxRetries) {
+        console.warn(
+          `[Telegram] Send attempt ${attempt}/${maxRetries} failed: ${formatted}. Retrying...`
+        );
+        await sleep(attempt * 1500);
+      } else {
+        console.error(`[Telegram] All ${maxRetries} send attempts failed: ${formatted}`);
+      }
+    }
   }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+async function sendTelegramMessage(
+  text: string,
+  parseMode?: 'HTML',
+  replyToMessageId?: number,
+  maxRetries = 3
+): Promise<void> {
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  const threadId = process.env.TELEGRAM_THREAD_ID?.trim();
+
+  if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) {
+    throw new Error('TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID не заданы в .env');
+  }
+
+  await postTelegramMessage(chatId, text, {
+    parseMode,
+    replyToMessageId,
+    threadId,
+    maxRetries,
+  });
+}
+
+/** Private test delivery. Does not use the group chat or a topic thread. */
+export async function sendTelegramDirect(
+  chatId: string,
+  text: string,
+  parseMode?: 'HTML'
+): Promise<void> {
+  const target = chatId.trim();
+  if (!target) throw new Error('Не задан chat id для личной отправки');
+  await postTelegramMessage(target, text, { parseMode });
 }
 
 async function sendTelegramTyping(): Promise<void> {
@@ -336,13 +408,14 @@ async function sendTelegramTyping(): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5_000),
     });
   } catch {
     // Non-critical
   }
 }
 
-function buildResultsHtml(
+export function buildResultsHtml(
   mode: 'americano' | 'mexicano',
   standings: StandingEntry[],
   totalGames: number
@@ -490,27 +563,40 @@ ${highlights}
 Задание: ${countInstruction}
 Не упоминай никакие глобальные или сезонные рейтинги — комментируй только сегодняшний турнир!`;
 
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': process.env.PUBLIC_APP_URL || 'http://localhost:3000',
-      'X-Title': 'Padel Club Commentator',
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.85,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-    }),
-  });
+  let res: globalThis.Response | undefined;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.PUBLIC_APP_URL || 'http://localhost:3000',
+          'X-Title': 'Padel Club Commentator',
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.85,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`OpenRouter error (${res.status}): ${errText}`);
+      if (res.ok) break;
+      const errText = await res.text();
+      console.warn(`[OpenRouter] Humor attempt ${attempt}/2 returned ${res.status}: ${errText}`);
+      if (attempt < 2) await sleep(2000);
+    } catch (err) {
+      console.warn(`[OpenRouter] Humor attempt ${attempt}/2 failed: ${formatError(err)}`);
+      if (attempt < 2) await sleep(2000);
+    }
+  }
+
+  if (!res || !res.ok) {
+    throw new Error(`OpenRouter humor generation failed: ${res ? res.status : 'no response'}`);
   }
 
   const data = (await res.json()) as {
@@ -541,6 +627,27 @@ ${highlights}
   }
 }
 
+/**
+ * Same commentator as a finished tournament, without saving the joke,
+ * the fact usage, or the discussion window.
+ */
+export async function previewTournamentHumor(params: {
+  mode: 'americano' | 'mexicano';
+  standings: StandingEntry[];
+  participants: ParticipantRow[];
+  matches: MatchRow[];
+}): Promise<{ messages: string[] }> {
+  const desiredCount: 1 | 2 = Math.random() < 0.45 ? 2 : 1;
+  const generated = await generateHumorMessages(
+    params.mode,
+    params.standings,
+    params.participants,
+    params.matches,
+    desiredCount
+  );
+  return { messages: generated.messages };
+}
+
 export async function sendTournamentToTelegram(params: {
   tournamentId: number;
   mode: 'americano' | 'mexicano';
@@ -567,7 +674,7 @@ export async function sendTournamentToTelegram(params: {
     chatBufferTournamentId = params.tournamentId;
     recentChatBuffer = [];
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = formatError(err);
     console.error('[Telegram] Failed to send results:', msg);
     return { resultsSent: false, humorCount: 0, error: msg };
   }
@@ -773,6 +880,7 @@ async function completeOpenRouterChat(params: {
         { role: 'user', content: params.userPrompt },
       ],
     }),
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!res.ok) {
@@ -1094,6 +1202,7 @@ export async function sendTestIntegrationPing(): Promise<{
             },
           ],
         }),
+        signal: AbortSignal.timeout(20_000),
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -1112,7 +1221,7 @@ export async function sendTestIntegrationPing(): Promise<{
   } catch (err) {
     return {
       telegramOk: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: formatError(err),
     };
   }
 }
