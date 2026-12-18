@@ -440,6 +440,16 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
           ) : (
             history.map((h) => {
               const isOpen = selectedDetail?.tournament.id === h.id;
+              const nameById = new Map<number, string>();
+              const completedMatches =
+                isOpen && selectedDetail
+                  ? selectedDetail.matches.filter((m) => m.completed === 1)
+                  : [];
+              if (isOpen && selectedDetail) {
+                selectedDetail.participants.forEach((p) =>
+                  nameById.set(p.id, p.display_name)
+                );
+              }
               return (
                 <div
                   key={h.id}
@@ -500,6 +510,55 @@ export const StatsAndHistoryView: React.FC<{ syncTick: number }> = ({ syncTick }
                             </span>
                           </div>
                         ))}
+                      </div>
+
+                      <div className="space-y-2">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Сыгранные матчи ({completedMatches.length})
+                        </h3>
+                        {completedMatches.length === 0 ? (
+                          <div className="text-xs text-slate-500">
+                            В этом турнире нет завершённых игр.
+                          </div>
+                        ) : (
+                          completedMatches.map((m, idx) => {
+                            const gameNum = completedMatches.length - idx;
+                            const s1 = m.score1 ?? 0;
+                            const s2 = m.score2 ?? 0;
+                            return (
+                              <div
+                                key={m.id}
+                                className="rounded-2xl bg-white border border-slate-200 p-3"
+                              >
+                                <div className="text-[11px] text-slate-400 mb-1.5">
+                                  Игра {gameNum} · Раунд {m.round_number}
+                                  {selectedDetail.tournament.courts === 2
+                                    ? ` · Корт ${m.court_number}`
+                                    : ''}
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-sm">
+                                  <span
+                                    className={`font-semibold flex-1 ${
+                                      s1 > s2 ? 'text-slate-900' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {nameById.get(m.team1_p1)} / {nameById.get(m.team1_p2)}
+                                  </span>
+                                  <span className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 font-extrabold tabular-nums text-slate-900 shrink-0">
+                                    {s1} : {s2}
+                                  </span>
+                                  <span
+                                    className={`font-semibold flex-1 text-right ${
+                                      s2 > s1 ? 'text-slate-900' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {nameById.get(m.team2_p1)} / {nameById.get(m.team2_p2)}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-1">
