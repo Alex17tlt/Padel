@@ -10,6 +10,7 @@
     "start": "NODE_ENV=production node dist/server/index.js",
     "reset": "tsx scripts/reset-db.ts",
     "joke:preview": "tsx scripts/preview-joke.ts",
+    "reply:preview": "tsx scripts/test-chat-reply.ts",
     "greet": "node scripts/greet-chat.mjs",
     "reply": "node scripts/reply-chat.mjs"
   },

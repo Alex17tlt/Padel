@@ -912,10 +912,10 @@ async function evaluateShouldReply(
     return { shouldReply: false, raw: '' };
   }
 
-  const systemPrompt = `Ты хочешь остроумно пошутить в групповом Telegram-чате коллег, которые играют в падел.
+  const systemPrompt = `Ты хочешь подколоть кого-то и пошутить в групповом Telegram-чате коллег, которые играют в падел. Хочешь своим подколом развить разговор.
 
 Верни "shouldReply": false, если сообщение финансовое (оплата или бронирование корта, чеки) или односложное («ок», «спасибо», «+»).
-Верни "shouldReply": true в остальных случаях или если в реплике обсуждают игру, счёт, партнёров, удары, машины, оправдания или подкалывают друг друга и так далее — то есть есть повод для остроумного комментария.
+Верни "shouldReply": true в остальных случаях (90% случаев) или если в реплике обсуждают игру, счёт, партнёров, удары, машины, оправдания или подкалывают друг друга и так далее — то есть есть повод для остроумной шутки или провоцирующего вопроса.
 
 Верни ответ СТРОГО в формате JSON без обёрток:
 {"shouldReply": false}`;
@@ -949,7 +949,8 @@ ${recentChatHistoryText()}
 async function generateChatReply(
   context: { participants: ParticipantRow[]; standingsText: string; highlights: string },
   senderName: string,
-  latestMessageText: string
+  latestMessageText: string,
+  historyOverride?: string
 ): Promise<{
   reply: string;
   usedFactIds: string[];
@@ -966,7 +967,8 @@ async function generateChatReply(
   const systemPrompt = `${persona}
 
 Ты в групповом Telegram-чате коллег, которые играют в падел и работают вместе.
-Напиши короткий, меткий ответ (1–2 предложения) в своём ироничном стиле спортивного комментатора. Помни про уважительный тон.
+Напиши короткий, меткий ответ (1–2 предложения) в своём ироничном стиле спортивного стендап-комика. Может быть провокационный вопрос.
+Будь подкалывающим, кринжовым, нестандартным, слегка токсичным.
 При желании можешь (но не обязан) использовать максимум 1 свежий факт из списка ниже, если он хорошо вписывается:
 ${offeredPromptBlock || '(фактов нет)'}
 
@@ -976,8 +978,9 @@ ${offeredPromptBlock || '(фактов нет)'}
   const tournamentBlock = context.standingsText
     ? `Итоги последнего турнира:\n${context.standingsText}\n\nМатчи:\n${context.highlights}\n\n`
     : '';
+  const historyText = historyOverride ?? recentChatHistoryText();
   const userPrompt = `${tournamentBlock}Последние сообщения в чате:
-${recentChatHistoryText()}
+${historyText}
 
 Новое сообщение от «${senderName}», на которое ты отвечаешь:
 «${latestMessageText}»`;
@@ -1002,6 +1005,75 @@ ${recentChatHistoryText()}
     console.error('[Telegram/OpenRouter] Chat reply generation failed:', err);
     return { ...empty, idToFactMap };
   }
+}
+
+/**
+ * Dry-run version of the live chat reply pipeline.
+ * Never sends to Telegram and never writes to chat history or joke usage.
+ */
+export async function previewChatReply(params: {
+  senderName: string;
+  latestMessageText: string;
+  recentLines?: Array<{ author: string; text: string }>;
+  useDbHistory?: boolean;
+  withEval?: boolean;
+}): Promise<{
+  reply: string;
+  usedFactIds: string[];
+  usedFacts: string[];
+  model: string;
+  tournamentId: number | null;
+  hasStandings: boolean;
+  historyUsed: string;
+  evaluation?: { shouldReply: boolean; raw: string; model: string };
+}> {
+  const context = loadChatTournamentContext();
+  const lines =
+    params.recentLines ?? (params.useDbHistory === false ? [] : loadRecentChatLines(8));
+  const historyText = lines
+    .slice(-8)
+    .map((m) => `${m.author}: ${m.text}`)
+    .join('\n');
+
+  let evaluation: { shouldReply: boolean; raw: string; model: string } | undefined;
+  if (params.withEval) {
+    const prevBuffer = recentChatBuffer;
+    try {
+      recentChatBuffer = lines;
+      const evalResult = await evaluateShouldReply(
+        context.standingsText,
+        params.senderName,
+        params.latestMessageText
+      );
+      evaluation = {
+        ...evalResult,
+        model: process.env.OPENROUTER_EVAL_MODEL?.trim() || '(не задана)',
+      };
+    } finally {
+      recentChatBuffer = prevBuffer;
+    }
+  }
+
+  const decision = await generateChatReply(
+    context,
+    params.senderName,
+    params.latestMessageText,
+    historyText
+  );
+  const usedFacts = decision.usedFactIds
+    .map((id) => decision.idToFactMap.get(id)?.text)
+    .filter((t): t is string => Boolean(t));
+
+  return {
+    reply: decision.reply,
+    usedFactIds: decision.usedFactIds,
+    usedFacts,
+    model: process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash',
+    tournamentId: context.tournamentId,
+    hasStandings: Boolean(context.standingsText),
+    historyUsed: historyText,
+    evaluation,
+  };
 }
 
 async function handleIncomingChatMessage(msg?: TgMessage): Promise<void> {
