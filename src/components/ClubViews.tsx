@@ -695,9 +695,9 @@ export const PlayersView: React.FC<{
   return (
     <div className="space-y-4">
       <div className="rounded-3xl bg-white border border-slate-200 shadow-sm p-5">
-        <h1 className="text-xl font-extrabold text-slate-900 mb-1">Игроки клуба</h1>
+        <h1 className="text-xl font-extrabold text-slate-900 mb-1">Игроки</h1>
         <p className="text-sm text-slate-500 mb-4">
-          Общий список клуба. У игроков нет своих аккаунтов — достаточно имени
+          У игроков нет своих аккаунтов — достаточно имени
         </p>
 
         {error && (
@@ -711,7 +711,7 @@ export const PlayersView: React.FC<{
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Ваше имя (например, Александр)"
+            placeholder="Ваше имя"
             className="flex-1 rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
           />
           <button
@@ -737,7 +737,7 @@ export const PlayersView: React.FC<{
 
       <div className="rounded-3xl bg-white border border-slate-200 shadow-sm p-5 space-y-3">
         <h2 className="text-sm font-bold text-slate-700">
-          Ссылка для коллег и проверка бота
+          Ссылка для коллег
         </h2>
 
         {inviteUrl && (
@@ -774,70 +774,70 @@ export const PlayersView: React.FC<{
         )}
       </div>
 
-      <div className="rounded-3xl bg-white border border-rose-200 shadow-sm p-5 space-y-3">
-        <h2 className="text-sm font-bold text-rose-700">Начать заново</h2>
-        <p className="text-xs text-slate-500 leading-relaxed">
-          Стирает игроков, турниры, счёт и рейтинг. Перед этим сохраняется копия
-          базы в data/backups. Ссылку-приглашение это не меняет.
-        </p>
+      {/*<div className="rounded-3xl bg-white border border-rose-200 shadow-sm p-5 space-y-3">*/}
+      {/*  /!*<h2 className="text-sm font-bold text-rose-700">Начать заново</h2>*!/*/}
+      {/*  /!*<p className="text-xs text-slate-500 leading-relaxed">*!/*/}
+      {/*  /!*  Стирает игроков, турниры, счёт и рейтинг. Перед этим сохраняется копия*!/*/}
+      {/*  /!*  базы в data/backups. Ссылку-приглашение это не меняет.*!/*/}
+      {/*  /!*</p>*!/*/}
 
-        {resetMessage && (
-          <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-            {resetMessage}
-          </div>
-        )}
+      {/*  /!*{resetMessage && (*!/*/}
+      {/*  /!*  <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3">*!/*/}
+      {/*  /!*    {resetMessage}*!/*/}
+      {/*  /!*  </div>*!/*/}
+      {/*  /!*)}*!/*/}
 
-        {!resetOpen ? (
-          <button
-            type="button"
-            onClick={() => {
-              setResetOpen(true);
-              setResetError('');
-              setResetMessage('');
-            }}
-            className="w-full py-3 px-4 rounded-2xl bg-rose-50 border border-rose-200 text-sm font-semibold text-rose-700 flex items-center justify-center gap-2"
-          >
-            <Trash2 className="w-4 h-4" />
-            Стереть все данные
-          </button>
-        ) : (
-          <form onSubmit={handleReset} className="space-y-2">
-            <input
-              type="text"
-              value={resetConfirm}
-              onChange={(e) => setResetConfirm(e.target.value)}
-              placeholder="Введите СБРОС"
-              autoComplete="off"
-              className="w-full rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-rose-400"
-            />
-            {resetError && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-700">
-                {resetError}
-              </div>
-            )}
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setResetOpen(false);
-                  setResetConfirm('');
-                  setResetError('');
-                }}
-                className="flex-1 py-3 rounded-2xl bg-slate-100 text-sm font-semibold text-slate-700"
-              >
-                Отмена
-              </button>
-              <button
-                type="submit"
-                disabled={resetting}
-                className="flex-1 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold disabled:opacity-60"
-              >
-                {resetting ? 'Стираем...' : 'Удалить всё'}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
+      {/*  {!resetOpen ? (*/}
+      {/*    <button*/}
+      {/*      type="button"*/}
+      {/*      onClick={() => {*/}
+      {/*        setResetOpen(true);*/}
+      {/*        setResetError('');*/}
+      {/*        setResetMessage('');*/}
+      {/*      }}*/}
+      {/*      className="w-full py-3 px-4 rounded-2xl bg-rose-50 border border-rose-200 text-sm font-semibold text-rose-700 flex items-center justify-center gap-2"*/}
+      {/*    >*/}
+      {/*      <Trash2 className="w-4 h-4" />*/}
+      {/*      Стереть все данные*/}
+      {/*    </button>*/}
+      {/*  ) : (*/}
+      {/*    <form onSubmit={handleReset} className="space-y-2">*/}
+      {/*      <input*/}
+      {/*        type="text"*/}
+      {/*        value={resetConfirm}*/}
+      {/*        onChange={(e) => setResetConfirm(e.target.value)}*/}
+      {/*        placeholder="Введите СБРОС"*/}
+      {/*        autoComplete="off"*/}
+      {/*        className="w-full rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-rose-400"*/}
+      {/*      />*/}
+      {/*      {resetError && (*/}
+      {/*        <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-700">*/}
+      {/*          {resetError}*/}
+      {/*        </div>*/}
+      {/*      )}*/}
+      {/*      <div className="flex gap-2">*/}
+      {/*        <button*/}
+      {/*          type="button"*/}
+      {/*          onClick={() => {*/}
+      {/*            setResetOpen(false);*/}
+      {/*            setResetConfirm('');*/}
+      {/*            setResetError('');*/}
+      {/*          }}*/}
+      {/*          className="flex-1 py-3 rounded-2xl bg-slate-100 text-sm font-semibold text-slate-700"*/}
+      {/*        >*/}
+      {/*          Отмена*/}
+      {/*        </button>*/}
+      {/*        <button*/}
+      {/*          type="submit"*/}
+      {/*          disabled={resetting}*/}
+      {/*          className="flex-1 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold disabled:opacity-60"*/}
+      {/*        >*/}
+      {/*          {resetting ? 'Стираем...' : 'Удалить всё'}*/}
+      {/*        </button>*/}
+      {/*      </div>*/}
+      {/*    </form>*/}
+      {/*  )}*/}
+      {/*</div>*/}
     </div>
   );
 };

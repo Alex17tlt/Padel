@@ -531,8 +531,8 @@ async function generateHumorMessages(
 
   const countInstruction =
     messageCount === 2
-      ? 'Напиши РОВНО 2 отдельных сообщения: первое — главный иронично-драматичный итог турнира от лица комментатора; второе — короткая добивка вдогонку про конкретный матч, связку или забавный момент.'
-      : 'Напиши РОВНО 1 яркое сообщение с иронично-драматичным комментарием по итогам турнира.';
+      ? 'Как стендап-комик, сгенерируй одну шутку и один шутливый провоцирующий вопрос по итогам турнира.'
+      : 'Как стендап-комик, сгенерируй одну подкалывающую шутку по итогам турнира.';
 
   const systemPrompt = `${persona}
 
@@ -544,7 +544,7 @@ ${offeredPromptBlock}
     : ''
 }
 
-=== ПОСЛЕДНИЕ 3 КОММЕНТАРИЯ В ЧАТЕ (СТРОГО НЕ ПОВТОРЯЙ ИХ ШУТКИ, МЕТАФОРЫ И ЗАХОДЫ!) ===
+=== ПОСЛЕДНИЕ 3 ШУТКИ В ЧАТЕ (СТРОГО НЕ ПОВТОРЯЙ ИХ ШУТКИ, МЕТАФОРЫ И ЗАХОДЫ!) ===
 ${recentCommentariesBlock}
 
 Верни ответ СТРОГО в формате JSON без обёрток:
@@ -572,7 +572,7 @@ ${highlights}
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
           'HTTP-Referer': process.env.PUBLIC_APP_URL || 'http://localhost:3000',
-          'X-Title': 'Padel Club Commentator',
+          'X-Title': 'Padel Club Stand-up Comedian',
         },
         body: JSON.stringify({
           model,
