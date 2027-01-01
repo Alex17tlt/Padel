@@ -576,7 +576,7 @@ ${highlights}
         },
         body: JSON.stringify({
           model,
-          temperature: 0.85,
+          temperature: 1.0,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
@@ -962,7 +962,8 @@ async function generateChatReply(
 
   const model = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash';
   const persona = readConfigFile('commentator-persona.md', '');
-  const { offeredPromptBlock, idToFactMap } = selectFreshFactsForToday(context.participants);
+  const { offeredPromptBlock, idToFactMap, recentCommentariesBlock } =
+    selectFreshFactsForToday(context.participants);
 
   const systemPrompt = `${persona}
 
@@ -971,6 +972,9 @@ async function generateChatReply(
 Будь подкалывающим, кринжовым, нестандартным, слегка токсичным.
 При желании можешь (но не обязан) использовать максимум 1 свежий факт из списка ниже, если он хорошо вписывается:
 ${offeredPromptBlock || '(фактов нет)'}
+
+=== ПОСЛЕДНИЕ 3 ШУТКИ В ЧАТЕ (СТРОГО НЕ ПОВТОРЯЙ ИХ ШУТКИ, МЕТАФОРЫ И ЗАХОДЫ!) ===
+${recentCommentariesBlock}
 
 Верни ответ СТРОГО в формате JSON без обёрток:
 {"reply": "текст ответа", "usedFactIds": []}`;
@@ -989,7 +993,7 @@ ${historyText}
     const raw = await completeOpenRouterChat({
       apiKey,
       model,
-      temperature: 0.8,
+      temperature: 1.0,
       systemPrompt,
       userPrompt,
       title: 'Padel Club Live Chat Bot',
